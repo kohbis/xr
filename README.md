@@ -70,7 +70,7 @@ Flags, examples, and per-command behavior are on `xr --help` and `xr <cmd> --hel
 | Compare a file | `xr diff file PATH` |
 | Worktree in selected repos | `xr worktree add BRANCH -r NAME` |
 | Pull requests of a task | `xr worktree list -b 'BRANCH*' --pr` |
-| Clean up a task's finished worktrees | `xr worktree prune --merged --closed -b 'BRANCH*' --delete-branch` |
+| Clean up a task's finished worktrees | `xr worktree prune --merged --pr-merged --closed -b 'BRANCH*' --delete-branch` |
 | Import a GitHub organization's repos | `xr repo import --github OWNER` |
 | Another workspace | `xr --config PATH repo list` |
 

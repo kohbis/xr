@@ -573,16 +573,20 @@ func (m *Manager) MergedEntries(repos []config.Repository, branchPattern string)
 	return merged, skipped, nil
 }
 
-// ClosedEntries returns worktrees whose branch's latest pull request on GitHub
-// was closed without merging, and whose branch has not moved since: a commit
-// made after the pull request was closed means the work went on, so the
-// worktree is kept. Branches with no pull request, or whose latest one is open
-// or merged, are left out. Only worktrees whose branch matches branchPattern are
-// considered, as in List, so no other branch is looked up.
+// PullRequestEntries returns worktrees finished by their pull request on
+// GitHub: the latest pull request of the branch is in one of states (closed,
+// merged), and the worktree's tip is contained in that pull request's head, so
+// it holds no commit the pull request did not have. A tip behind the head
+// counts, since review commits are often pushed from elsewhere; a head missing
+// locally is fetched from origin (git.ContainedInPullHead). Branches with no
+// pull request, or another state, are left out. Only worktrees whose branch
+// matches branchPattern are considered, as in List, so no other branch is
+// looked up.
 //
-// It fails as a whole only when gh cannot be used. A repository whose lookup
-// fails is reported in skipped, once.
-func (m *Manager) ClosedEntries(repos []config.Repository, branchPattern string) (closed []Entry, skipped []Outcome, err error) {
+// It fails as a whole only when gh cannot be used. A failed lookup or fetch
+// keeps the worktree and is reported in skipped, once per repository and
+// message.
+func (m *Manager) PullRequestEntries(repos []config.Repository, branchPattern string, states ...string) (finished []Entry, skipped []Outcome, err error) {
 	entries, err := m.List(repos, branchPattern)
 	if err != nil {
 		return nil, nil, err
@@ -591,25 +595,34 @@ func (m *Manager) ClosedEntries(repos []config.Repository, branchPattern string)
 		return nil, nil, err
 	}
 
+	dirByRepo := m.repoDirs(repos)
 	reported := map[string]bool{}
+	skip := func(repo, detail string) {
+		key := repo + "\x00" + detail
+		if reported[key] {
+			return
+		}
+		reported[key] = true
+		skipped = append(skipped, Outcome{Repo: repo, Status: StatusSkipped, Detail: detail})
+	}
 	for _, e := range entries {
 		if e.PRError != "" {
-			key := e.Repo + "\x00" + e.PRError
-			if !reported[key] {
-				reported[key] = true
-				skipped = append(skipped, Outcome{
-					Repo:   e.Repo,
-					Status: StatusSkipped,
-					Detail: "pull request lookup failed: " + e.PRError,
-				})
-			}
+			skip(e.Repo, "pull request lookup failed: "+e.PRError)
 			continue
 		}
-		if e.PR != nil && e.PR.State == github.StateClosed && e.PR.Head == e.Head {
-			closed = append(closed, e)
+		if e.PR == nil || !slices.Contains(states, e.PR.State) {
+			continue
+		}
+		contained, err := git.ContainedInPullHead(dirByRepo[e.Repo], e.Head, e.PR.Number, e.PR.Head)
+		if err != nil {
+			skip(e.Repo, fmt.Sprintf("pull request #%d head not available: %v", e.PR.Number, err))
+			continue
+		}
+		if contained {
+			finished = append(finished, e)
 		}
 	}
-	return closed, skipped, nil
+	return finished, skipped, nil
 }
 
 // defaultBase is where --create starts a branch when --base is not given: the

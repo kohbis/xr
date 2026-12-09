@@ -13,7 +13,7 @@ func TestPruneBranchNeedsMergedOrClosed(t *testing.T) {
 	t.Cleanup(func() { pruneBranch = "" })
 
 	err := pruneCmd.RunE(pruneCmd, nil)
-	if err == nil || !strings.Contains(err.Error(), "--merged or --closed") {
+	if err == nil || !strings.Contains(err.Error(), "--merged, --pr-merged or --closed") {
 		t.Fatalf("prune -b without --merged or --closed: error = %v, want it to require one", err)
 	}
 }
@@ -28,5 +28,21 @@ func TestPruneDeleteBranchNeedsMergedOrClosed(t *testing.T) {
 	err := pruneCmd.RunE(pruneCmd, nil)
 	if err == nil || !strings.Contains(err.Error(), "--delete-branch") {
 		t.Fatalf("prune --delete-branch without --merged or --closed: error = %v, want it to require one", err)
+	}
+}
+
+// --pr-merged removes worktrees too, so it satisfies what -b and
+// --delete-branch need.
+func TestPrunePRMergedSatisfiesBranchAndDeleteBranch(t *testing.T) {
+	t.Chdir(t.TempDir()) // no repos.yaml, so the run stops at loading the config
+	pruneBranch, pruneDeleteBranch, prunePRMerged = "feat-x*", true, true
+	t.Cleanup(func() { pruneBranch, pruneDeleteBranch, prunePRMerged = "", false, false })
+
+	err := pruneCmd.RunE(pruneCmd, nil)
+	if err == nil {
+		t.Fatal("prune --pr-merged without repos.yaml: error = nil, want a config error")
+	}
+	if strings.Contains(err.Error(), "needs") {
+		t.Errorf("prune --pr-merged -b --delete-branch: error = %v, want the flag check to pass", err)
 	}
 }

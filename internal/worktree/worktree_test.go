@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -751,69 +752,125 @@ func TestAttachPullRequests_Disabled(t *testing.T) {
 	}
 }
 
-func TestClosedEntries(t *testing.T) {
-	m, repo := setupRepo(t)
+// publishPullHead pushes, as refs/pull/<number>/head on origin, a commit made
+// on top of branch's tip in another clone, as when review commits are pushed
+// from elsewhere. The workspace repository never fetches it. It returns that
+// commit.
+func publishPullHead(t *testing.T, root, clone, branch string, number int) string {
+	t.Helper()
+	ref := fmt.Sprintf("refs/pull/%d/head", number)
+	runGit(t, clone, "push", "-q", "origin", "refs/heads/"+branch+":"+ref)
+
+	other := filepath.Join(root, fmt.Sprintf("other-%d", number))
+	runGit(t, root, "clone", "-q", filepath.Join(root, "remote.git"), other)
+	runGit(t, other, "config", "user.email", "xr@test")
+	runGit(t, other, "config", "user.name", "xr")
+	runGit(t, other, "config", "commit.gpgsign", "false")
+	runGit(t, other, "fetch", "-q", "origin", ref)
+	runGit(t, other, "checkout", "-q", "--detach", "FETCH_HEAD")
+	commitFile(t, other, "review.txt")
+	runGit(t, other, "push", "-q", "origin", "HEAD:"+ref)
+	return gitOutput(t, other, "rev-parse", "HEAD")
+}
+
+func TestPullRequestEntries(t *testing.T) {
+	m, repo, clone := setupClonedRepo(t)
 	repos := []config.Repository{repo}
-	branches := []string{"feat-closed", "feat-x", "feat-closed-moved", "feat-open", "feat-merged", "feat-none", "feat-err"}
+	branches := []string{"feat-merged", "feat-x", "feat-wip", "feat-closed", "feat-closed-moved", "feat-pr", "feat-open", "feat-none", "feat-err"}
 	for _, b := range branches {
 		if _, err := m.Add(b, repos, AddOptions{Create: true}); err != nil {
 			t.Fatalf("Add(%s) error = %v", b, err)
 		}
+		commitFile(t, m.PathFor(repo, b), b+".txt")
 	}
+	tip := func(b string) string { return gitOutput(t, m.PathFor(repo, b), "rev-parse", "HEAD") }
 
-	entries, err := m.List(repos, "")
-	if err != nil {
-		t.Fatalf("List() error = %v", err)
-	}
-	head := map[string]string{}
-	for _, e := range entries {
-		head[e.Branch] = e.Head
-	}
+	// The pull request heads of feat-x and feat-closed are ahead of the local
+	// tips and exist only on origin.
+	xHead := publishPullHead(t, m.Root, clone, "feat-x", 2)
+	closedHead := publishPullHead(t, m.Root, clone, "feat-closed", 4)
+	// feat-wip and feat-closed-moved got a local commit after the pull request.
+	wipHead, movedHead := tip("feat-wip"), tip("feat-closed-moved")
+	commitFile(t, m.PathFor(repo, "feat-wip"), "more.txt")
+	commitFile(t, m.PathFor(repo, "feat-closed-moved"), "more.txt")
 
 	var lookedUp []string
 	m.FindPullRequest = func(_, branch string) (*github.PullRequest, error) {
 		lookedUp = append(lookedUp, branch)
 		switch branch {
-		case "feat-closed", "feat-x":
-			return &github.PullRequest{Number: 1, State: github.StateClosed, Head: head[branch]}, nil
-		case "feat-closed-moved":
-			return &github.PullRequest{Number: 2, State: github.StateClosed, Head: "0000000"}, nil
-		case "feat-open":
-			return &github.PullRequest{Number: 3, State: github.StateOpen, Head: head[branch]}, nil
 		case "feat-merged":
-			return &github.PullRequest{Number: 4, State: github.StateMerged, Head: head[branch]}, nil
+			return &github.PullRequest{Number: 1, State: github.StateMerged, Head: tip(branch)}, nil
+		case "feat-x":
+			return &github.PullRequest{Number: 2, State: github.StateMerged, Head: xHead}, nil
+		case "feat-wip":
+			return &github.PullRequest{Number: 3, State: github.StateMerged, Head: wipHead}, nil
+		case "feat-closed":
+			return &github.PullRequest{Number: 4, State: github.StateClosed, Head: closedHead}, nil
+		case "feat-closed-moved":
+			return &github.PullRequest{Number: 5, State: github.StateClosed, Head: movedHead}, nil
+		case "feat-pr":
+			// No refs/pull/99/head on origin, so the head cannot be fetched.
+			return &github.PullRequest{Number: 99, State: github.StateMerged, Head: strings.Repeat("f", 40)}, nil
+		case "feat-open":
+			return &github.PullRequest{Number: 6, State: github.StateOpen, Head: tip(branch)}, nil
 		case "feat-err":
 			return nil, github.ErrNotGitHub
 		}
 		return nil, nil
 	}
 
-	closed, skipped, err := m.ClosedEntries(repos, "")
+	finished, skipped, err := m.PullRequestEntries(repos, "", github.StateMerged, github.StateClosed)
 	if err != nil {
-		t.Fatalf("ClosedEntries() error = %v", err)
+		t.Fatalf("PullRequestEntries() error = %v", err)
 	}
-	if got := entryBranches(closed); !slices.Equal(got, []string{"feat-closed", "feat-x"}) {
-		t.Errorf("ClosedEntries() = %v, want [feat-closed feat-x]", got)
+	if got := entryBranches(finished); !slices.Equal(got, []string{"feat-closed", "feat-merged", "feat-x"}) {
+		t.Errorf("PullRequestEntries() = %v, want [feat-closed feat-merged feat-x]", got)
 	}
-	if len(skipped) != 1 || skipped[0].Status != StatusSkipped {
-		t.Errorf("skipped = %+v, want one skipped outcome for the failed lookup", skipped)
+	if got := skippedDetails(skipped); len(got) != 2 || !strings.Contains(got[0], "#99") || !strings.Contains(got[1], "lookup failed") {
+		t.Errorf("skipped = %q, want the unfetchable head of #99 and the failed lookup", got)
+	}
+	if refs := gitOutput(t, clone, "for-each-ref", "refs/pull"); refs != "" {
+		t.Errorf("fetching pull request heads created refs:\n%s", refs)
+	}
+
+	// Only the asked states count, and other heads are not fetched.
+	finished, skipped, err = m.PullRequestEntries(repos, "", github.StateClosed)
+	if err != nil {
+		t.Fatalf("PullRequestEntries(closed) error = %v", err)
+	}
+	if got := entryBranches(finished); !slices.Equal(got, []string{"feat-closed"}) {
+		t.Errorf("PullRequestEntries(closed) = %v, want [feat-closed]", got)
+	}
+	if got := skippedDetails(skipped); len(got) != 1 || !strings.Contains(got[0], "lookup failed") {
+		t.Errorf("PullRequestEntries(closed) skipped = %q, want only the failed lookup", got)
 	}
 
 	// A pattern leaves other branches out before gh is asked about them.
 	lookedUp = nil
-	closed, skipped, err = m.ClosedEntries(repos, "feat-x*")
+	finished, skipped, err = m.PullRequestEntries(repos, "feat-x*", github.StateMerged, github.StateClosed)
 	if err != nil {
-		t.Fatalf("ClosedEntries(feat-x*) error = %v", err)
+		t.Fatalf("PullRequestEntries(feat-x*) error = %v", err)
 	}
-	if got := entryBranches(closed); !slices.Equal(got, []string{"feat-x"}) {
-		t.Errorf("ClosedEntries(feat-x*) = %v, want [feat-x]", got)
+	if got := entryBranches(finished); !slices.Equal(got, []string{"feat-x"}) {
+		t.Errorf("PullRequestEntries(feat-x*) = %v, want [feat-x]", got)
 	}
 	if len(skipped) != 0 {
-		t.Errorf("ClosedEntries(feat-x*) skipped = %+v, want none", skipped)
+		t.Errorf("PullRequestEntries(feat-x*) skipped = %+v, want none", skipped)
 	}
 	if !slices.Equal(lookedUp, []string{"feat-x"}) {
-		t.Errorf("ClosedEntries(feat-x*) looked up %v, want only feat-x", lookedUp)
+		t.Errorf("PullRequestEntries(feat-x*) looked up %v, want only feat-x", lookedUp)
 	}
+}
+
+func skippedDetails(outcomes []Outcome) []string {
+	details := make([]string, 0, len(outcomes))
+	for _, o := range outcomes {
+		if o.Status == StatusSkipped {
+			details = append(details, o.Detail)
+		}
+	}
+	slices.Sort(details)
+	return details
 }
 
 func gitOutput(t *testing.T, dir string, args ...string) string {

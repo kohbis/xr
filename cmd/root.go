@@ -27,8 +27,8 @@ Define repositories in repos.yaml and use xr to search, view, and compare across
 
 Environment:
   XR_NO_GH   set to 1 to keep xr from running gh: the flags that read GitHub
-             (worktree list --pr, worktree prune --closed, repo import --github)
-             then fail, and nothing else changes`,
+             (worktree list --pr, worktree prune --pr-merged / --closed,
+             repo import --github) then fail, and nothing else changes`,
 	PersistentPreRun: func(_ *cobra.Command, _ []string) {
 		output.SetColorEnabled(!noColor)
 	},
