@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -526,30 +527,51 @@ func TestMergedEntries(t *testing.T) {
 	m, repo, clone := setupClonedRepo(t)
 	repos := []config.Repository{repo}
 
-	for _, branch := range []string{"feat-merged", "feat-wip", "feat-fresh"} {
+	for _, branch := range []string{"feat-merged", "feat-x", "feat-wip", "feat-fresh"} {
 		if _, err := m.Add(branch, repos, AddOptions{Create: true}); err != nil {
 			t.Fatalf("Add(%s) error = %v", branch, err)
 		}
 	}
 	commitFile(t, m.PathFor(repo, "feat-merged"), "merged.txt")
+	commitFile(t, m.PathFor(repo, "feat-x"), "x.txt")
 	commitFile(t, m.PathFor(repo, "feat-wip"), "wip.txt")
 
-	// Squash-merge feat-merged on the remote side, then fetch it.
-	runGit(t, clone, "merge", "-q", "--squash", "feat-merged")
-	runGit(t, clone, "commit", "-q", "-m", "feat-merged (#1)")
+	// Squash-merge feat-merged and feat-x on the remote side, then fetch them.
+	for _, branch := range []string{"feat-merged", "feat-x"} {
+		runGit(t, clone, "merge", "-q", "--squash", branch)
+		runGit(t, clone, "commit", "-q", "-m", branch)
+	}
 	runGit(t, clone, "push", "-q", "origin", "main")
 	runGit(t, clone, "fetch", "-q", "origin")
 
-	merged, skipped, err := m.MergedEntries(repos)
-	if err != nil {
-		t.Fatalf("MergedEntries() error = %v", err)
+	tests := []struct {
+		pattern string
+		want    []string
+	}{
+		{pattern: "", want: []string{"feat-merged", "feat-x"}},
+		{pattern: "feat-x*", want: []string{"feat-x"}},
 	}
-	if len(skipped) != 0 {
-		t.Errorf("skipped = %+v, want none", skipped)
+	for _, tt := range tests {
+		merged, skipped, err := m.MergedEntries(repos, tt.pattern)
+		if err != nil {
+			t.Fatalf("MergedEntries(%q) error = %v", tt.pattern, err)
+		}
+		if len(skipped) != 0 {
+			t.Errorf("MergedEntries(%q) skipped = %+v, want none", tt.pattern, skipped)
+		}
+		if got := entryBranches(merged); !slices.Equal(got, tt.want) {
+			t.Errorf("MergedEntries(%q) = %v, want %v", tt.pattern, got, tt.want)
+		}
 	}
-	if len(merged) != 1 || merged[0].Branch != "feat-merged" {
-		t.Errorf("MergedEntries() = %+v, want only feat-merged", merged)
+}
+
+func entryBranches(entries []Entry) []string {
+	branches := make([]string, 0, len(entries))
+	for _, e := range entries {
+		branches = append(branches, e.Branch)
 	}
+	slices.Sort(branches)
+	return branches
 }
 
 func TestMergedEntries_NoOriginIsSkipped(t *testing.T) {
@@ -559,7 +581,7 @@ func TestMergedEntries_NoOriginIsSkipped(t *testing.T) {
 		t.Fatalf("Add() error = %v", err)
 	}
 
-	merged, skipped, err := m.MergedEntries(repos)
+	merged, skipped, err := m.MergedEntries(repos, "")
 	if err != nil {
 		t.Fatalf("MergedEntries() error = %v", err)
 	}
@@ -568,6 +590,15 @@ func TestMergedEntries_NoOriginIsSkipped(t *testing.T) {
 	}
 	if len(skipped) != 1 || skipped[0].Status != StatusSkipped || skipped[0].Repo != "api" {
 		t.Errorf("skipped = %+v, want one skipped outcome for api", skipped)
+	}
+
+	// A repository with no worktree matching the pattern has nothing to skip.
+	_, skipped, err = m.MergedEntries(repos, "feat-merged*")
+	if err != nil {
+		t.Fatalf("MergedEntries() error = %v", err)
+	}
+	if len(skipped) != 0 {
+		t.Errorf("skipped with a pattern matching nothing = %+v, want none", skipped)
 	}
 }
 
@@ -624,7 +655,7 @@ func TestAttachPullRequests_Disabled(t *testing.T) {
 func TestClosedEntries(t *testing.T) {
 	m, repo := setupRepo(t)
 	repos := []config.Repository{repo}
-	branches := []string{"feat-closed", "feat-closed-moved", "feat-open", "feat-merged", "feat-none", "feat-err"}
+	branches := []string{"feat-closed", "feat-x", "feat-closed-moved", "feat-open", "feat-merged", "feat-none", "feat-err"}
 	for _, b := range branches {
 		if _, err := m.Add(b, repos, AddOptions{Create: true}); err != nil {
 			t.Fatalf("Add(%s) error = %v", b, err)
@@ -640,9 +671,11 @@ func TestClosedEntries(t *testing.T) {
 		head[e.Branch] = e.Head
 	}
 
+	var lookedUp []string
 	m.FindPullRequest = func(_, branch string) (*github.PullRequest, error) {
+		lookedUp = append(lookedUp, branch)
 		switch branch {
-		case "feat-closed":
+		case "feat-closed", "feat-x":
 			return &github.PullRequest{Number: 1, State: github.StateClosed, Head: head[branch]}, nil
 		case "feat-closed-moved":
 			return &github.PullRequest{Number: 2, State: github.StateClosed, Head: "0000000"}, nil
@@ -656,15 +689,31 @@ func TestClosedEntries(t *testing.T) {
 		return nil, nil
 	}
 
-	closed, skipped, err := m.ClosedEntries(repos)
+	closed, skipped, err := m.ClosedEntries(repos, "")
 	if err != nil {
 		t.Fatalf("ClosedEntries() error = %v", err)
 	}
-	if len(closed) != 1 || closed[0].Branch != "feat-closed" {
-		t.Errorf("ClosedEntries() = %+v, want only feat-closed", closed)
+	if got := entryBranches(closed); !slices.Equal(got, []string{"feat-closed", "feat-x"}) {
+		t.Errorf("ClosedEntries() = %v, want [feat-closed feat-x]", got)
 	}
 	if len(skipped) != 1 || skipped[0].Status != StatusSkipped {
 		t.Errorf("skipped = %+v, want one skipped outcome for the failed lookup", skipped)
+	}
+
+	// A pattern leaves other branches out before gh is asked about them.
+	lookedUp = nil
+	closed, skipped, err = m.ClosedEntries(repos, "feat-x*")
+	if err != nil {
+		t.Fatalf("ClosedEntries(feat-x*) error = %v", err)
+	}
+	if got := entryBranches(closed); !slices.Equal(got, []string{"feat-x"}) {
+		t.Errorf("ClosedEntries(feat-x*) = %v, want [feat-x]", got)
+	}
+	if len(skipped) != 0 {
+		t.Errorf("ClosedEntries(feat-x*) skipped = %+v, want none", skipped)
+	}
+	if !slices.Equal(lookedUp, []string{"feat-x"}) {
+		t.Errorf("ClosedEntries(feat-x*) looked up %v, want only feat-x", lookedUp)
 	}
 }
 
