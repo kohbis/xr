@@ -70,7 +70,7 @@ Examples:
 			return err
 		}
 		m := wt.New(cfg.Root(), cfg)
-		repos, err := selectRepos(m, pruneRepos, pruneTags)
+		repos, err := m.SelectRepos(pruneRepos, pruneTags)
 		if err != nil {
 			return err
 		}
@@ -117,26 +117,6 @@ Examples:
 		result.Outcomes = append(result.Outcomes, m.DeleteBranches(finished, pruneDryRun).Outcomes...)
 		return report(cmd, result)
 	},
-}
-
-// selectRepos applies --repo and --tag: a repository must match both, as in
-// 'xr worktree'.
-func selectRepos(m *wt.Manager, names, tags []string) ([]config.Repository, error) {
-	repos, err := m.SelectRepos(names)
-	if err != nil || len(tags) == 0 {
-		return repos, err
-	}
-	tagged := make(map[string]bool)
-	for _, r := range m.Config.WithTags(tags).Repositories {
-		tagged[r.Name] = true
-	}
-	selected := make([]config.Repository, 0, len(repos))
-	for _, r := range repos {
-		if tagged[r.Name] {
-			selected = append(selected, r)
-		}
-	}
-	return selected, nil
 }
 
 func confirmDelete(cmd *cobra.Command) (bool, error) {

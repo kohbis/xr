@@ -49,34 +49,50 @@ func TestPathFor(t *testing.T) {
 }
 
 func TestSelectRepos(t *testing.T) {
-	m := New("/ws", testConfig())
+	m := New("/ws", &config.Config{Repositories: []config.Repository{
+		{Name: "api", Tags: []string{"backend", "go"}},
+		{Name: "web", Tags: []string{"frontend"}},
+		{Name: "lib", Tags: []string{"backend"}},
+	}})
 
-	all, err := m.SelectRepos(nil)
-	if err != nil {
-		t.Fatalf("SelectRepos(nil) error = %v", err)
+	tests := []struct {
+		name    string
+		repos   []string
+		tags    []string
+		want    []string
+		wantErr bool
+	}{
+		{name: "no filter", want: []string{"api", "web", "lib"}},
+		{name: "repo only, in the given order", repos: []string{"lib", "api"}, want: []string{"lib", "api"}},
+		{name: "repeated repo listed once", repos: []string{"api", "api"}, want: []string{"api"}},
+		{name: "tag only", tags: []string{"backend"}, want: []string{"api", "lib"}},
+		{name: "any of several tags", tags: []string{"go", "frontend"}, want: []string{"api", "web"}},
+		{name: "repo and tag must both match", repos: []string{"web", "api"}, tags: []string{"backend"}, want: []string{"api"}},
+		{name: "named repo without the tag", repos: []string{"web"}, tags: []string{"backend"}, want: []string{}},
+		{name: "unknown tag", tags: []string{"nope"}, want: []string{}},
+		{name: "unknown repo", repos: []string{"nope"}, wantErr: true},
+		{name: "unknown repo is an error even with a tag", repos: []string{"typo"}, tags: []string{"backend"}, wantErr: true},
 	}
-	if len(all) != 2 {
-		t.Errorf("len(SelectRepos(nil)) = %d, want 2", len(all))
-	}
-
-	one, err := m.SelectRepos([]string{"web"})
-	if err != nil {
-		t.Fatalf("SelectRepos([web]) error = %v", err)
-	}
-	if len(one) != 1 || one[0].Name != "web" {
-		t.Errorf("SelectRepos([web]) = %+v, want [web]", one)
-	}
-
-	if _, err := m.SelectRepos([]string{"nope"}); err == nil {
-		t.Error("SelectRepos([nope]) error = nil, want error")
-	}
-
-	dup, err := m.SelectRepos([]string{"api", "api"})
-	if err != nil {
-		t.Fatalf("SelectRepos([api api]) error = %v", err)
-	}
-	if len(dup) != 1 {
-		t.Errorf("len(SelectRepos([api api])) = %d, want 1", len(dup))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := m.SelectRepos(tt.repos, tt.tags)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("SelectRepos() = %v, want an error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			names := []string{}
+			for _, r := range got {
+				names = append(names, r.Name)
+			}
+			if !slices.Equal(names, tt.want) {
+				t.Errorf("SelectRepos() = %v, want %v", names, tt.want)
+			}
+		})
 	}
 }
 

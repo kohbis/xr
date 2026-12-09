@@ -87,9 +87,25 @@ func (m *Manager) PathFor(repo config.Repository, branch string) string {
 	return filepath.Join(m.WorktreesDir(), repo.Path, filepath.FromSlash(branch))
 }
 
-// SelectRepos resolves repository names against the config. An empty names
+// SelectRepos applies --repo and --tag: a repository must match both, like the
+// other commands that take -t. An empty names or tags slice does not filter.
+// Names are checked against the whole config, so a misspelled --repo is an
+// error even when --tag would have excluded it.
+func (m *Manager) SelectRepos(names, tags []string) ([]config.Repository, error) {
+	repos, err := m.reposNamed(names)
+	if err != nil || len(tags) == 0 {
+		return repos, err
+	}
+	tagged := make(map[string]bool)
+	for _, r := range m.Config.WithTags(tags).Repositories {
+		tagged[r.Name] = true
+	}
+	return slices.DeleteFunc(repos, func(r config.Repository) bool { return !tagged[r.Name] }), nil
+}
+
+// reposNamed resolves repository names against the config. An empty names
 // slice selects every repository.
-func (m *Manager) SelectRepos(names []string) ([]config.Repository, error) {
+func (m *Manager) reposNamed(names []string) ([]config.Repository, error) {
 	if len(names) == 0 {
 		return slices.Clone(m.Config.Repositories), nil
 	}

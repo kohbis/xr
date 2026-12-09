@@ -44,43 +44,6 @@ func repoNames(repos []config.Repository) []string {
 	return names
 }
 
-func TestSelectRepos(t *testing.T) {
-	m := newTestManager(t)
-
-	tests := []struct {
-		name    string
-		repos   []string
-		tags    []string
-		want    []string
-		wantErr bool
-	}{
-		{name: "no filter", want: []string{"api", "web", "lib"}},
-		{name: "tag only", tags: []string{"backend"}, want: []string{"api", "lib"}},
-		{name: "any of several tags", tags: []string{"go", "frontend"}, want: []string{"api", "web"}},
-		{name: "repo and tag must both match", repos: []string{"web", "api"}, tags: []string{"backend"}, want: []string{"api"}},
-		{name: "named repo without the tag", repos: []string{"web"}, tags: []string{"backend"}, want: []string{}},
-		{name: "unknown tag", tags: []string{"nope"}, want: []string{}},
-		{name: "unknown repo is an error even with a tag", repos: []string{"typo"}, tags: []string{"backend"}, wantErr: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := selectRepos(m, tt.repos, tt.tags)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("expected error, got %v", repoNames(got))
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if names := repoNames(got); !slices.Equal(names, tt.want) {
-				t.Errorf("got %v, want %v", names, tt.want)
-			}
-		})
-	}
-}
-
 // A tag selects repositories by itself, so add must not fall back to the
 // prompt (which would fail here: the bare command has no interactive flags).
 func TestResolveTargetRepos_TagSkipsPrompt(t *testing.T) {
