@@ -83,7 +83,7 @@ Examples:
 		if err != nil {
 			return err
 		}
-		repos, err := selectRepos(m, pruneRepos, pruneTags)
+		repos, err := m.SelectRepos(pruneRepos, pruneTags)
 		if err != nil {
 			return err
 		}
