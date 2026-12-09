@@ -142,9 +142,10 @@ func report(cmd *cobra.Command, result *wt.Result) error {
 		if outcomes == nil {
 			outcomes = []wt.Outcome{}
 		}
-		repos := make([]output.RepoResult, 0, len(outcomes))
-		for _, o := range outcomes {
-			repos = append(repos, output.RepoResultFrom(o.Repo, o.Status, o.Detail))
+		summaries := result.ByRepo()
+		repos := make([]output.RepoResult, 0, len(summaries))
+		for _, s := range summaries {
+			repos = append(repos, output.RepoResult{Name: s.Repo, Status: s.Status, Error: s.Error, Metrics: s.Counts})
 		}
 		err := output.PrintJSON(output.CommandResult{
 			Command: "branch prune",

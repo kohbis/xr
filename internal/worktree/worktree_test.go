@@ -1120,3 +1120,31 @@ func TestDeleteBranches(t *testing.T) {
 		t.Errorf("Counts() changed=%d failed=%d, want 2 and 1", changed, failed)
 	}
 }
+
+func TestResultByRepo(t *testing.T) {
+	r := &Result{Outcomes: []Outcome{
+		{Repo: "api", Branch: "a", Status: StatusRemoved},
+		{Repo: "web", Status: StatusSkipped, Detail: "nothing to prune"},
+		{Repo: "api", Branch: "b", Status: StatusFailed, Detail: "dirty"},
+		{Repo: "api", Status: StatusPruned},
+		{Repo: "web", Branch: "c", Status: StatusPreview},
+		{Repo: "lib", Branch: "d", Status: StatusRemoved},
+		{Repo: "lib", Status: StatusPruned},
+		{Repo: "lib", Branch: "e", Status: StatusFailed, Detail: "moved"},
+		{Repo: "lib", Status: StatusFailed, Detail: "prune failed"},
+	}}
+	got := r.ByRepo()
+	want := []RepoSummary{
+		{Repo: "api", Status: StatusFailed, Error: "b: dirty", Counts: map[string]int{StatusRemoved: 1, StatusFailed: 1, StatusPruned: 1}},
+		{Repo: "web", Status: StatusPreview, Counts: map[string]int{StatusSkipped: 1, StatusPreview: 1}},
+		{Repo: "lib", Status: StatusFailed, Error: "e: moved; prune failed", Counts: map[string]int{StatusRemoved: 1, StatusPruned: 1, StatusFailed: 2}},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("ByRepo() =\n%v\nwant\n%v", got, want)
+	}
+
+	first := (&Result{Outcomes: []Outcome{{Repo: "api", Status: StatusRemoved}, {Repo: "api", Status: StatusPruned}}}).ByRepo()
+	if first[0].Status != StatusRemoved {
+		t.Errorf("ByRepo() status = %q, want the first change, %q", first[0].Status, StatusRemoved)
+	}
+}

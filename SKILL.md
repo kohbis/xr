@@ -99,7 +99,7 @@ A task is a branch name shared by the repositories it touches; xr stores nothing
 
 Prefer `--json` when the next step reads the result. `--no-color` keeps logs free of ANSI sequences. `xr repo sync --json` also disables prompts.
 
-Every `--json` output has the same top-level keys: `command`, `summary` (counts), `repos` (one `name` and `status` per repository, plus `error` when it has one) and `data` (the command's own payload). `xr worktree` and `xr branch prune` give one `repos` entry per worktree or branch, so a repository can appear more than once. `xr repo list --json` looks like this:
+Every `--json` output has the same top-level keys: `command`, `summary` (counts), `repos` (one `name` and `status` per repository, plus `error` when it has one and per-repository counts in `metrics` when the command has them) and `data` (the command's own payload). `xr repo list --json` looks like this:
 
 ```json
 {
