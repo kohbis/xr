@@ -514,21 +514,104 @@ func (m *Manager) pruneOne(repo config.Repository, dryRun bool) Outcome {
 	return outcome
 }
 
-// MergedEntries returns worktrees whose branch has been merged into the
+// FinishOptions selects the ways Finished counts an entry as finished.
+type FinishOptions struct {
+	// Merged: the branch landed in the repository's default branch on origin.
+	Merged bool
+	// PRMerged: the branch's latest pull request on GitHub was merged.
+	PRMerged bool
+	// Closed: the branch's latest pull request was closed without merging.
+	Closed bool
+}
+
+// Finished is an entry judged finished, with the reason: "merged",
+// "pr-merged" or "closed".
+type Finished struct {
+	Entry  Entry
+	Reason string
+}
+
+// Finished judges which of entries are finished in the ways opts selects. An
+// entry matched in several ways is listed once, with the first reason in the
+// order merged, pr-merged, closed. The pull request lookup runs first, so a
+// missing or disabled gh fails before anything is judged. Entries without a
+// branch are never finished.
+//
+// A repository that cannot be judged (no origin default branch, a failed
+// lookup, a pull request head that cannot be fetched) is reported in skipped
+// rather than failing the whole run, and its entries are kept.
+func (m *Manager) Finished(entries []Entry, opts FinishOptions) ([]Finished, []Outcome, error) {
+	var (
+		merged, prMerged, closed []Entry
+		skipped                  []Outcome
+		states                   []string
+	)
+	if opts.PRMerged {
+		states = append(states, github.StateMerged)
+	}
+	if opts.Closed {
+		states = append(states, github.StateClosed)
+	}
+	if len(states) > 0 {
+		finished, s, err := m.pullRequestFinished(entries, states)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, e := range finished {
+			if e.PR.State == github.StateMerged {
+				prMerged = append(prMerged, e)
+			} else {
+				closed = append(closed, e)
+			}
+		}
+		skipped = s
+	}
+	if opts.Merged {
+		mg, s, err := m.mergedEntries(entries)
+		if err != nil {
+			return nil, nil, err
+		}
+		merged = mg
+		skipped = append(s, skipped...)
+	}
+
+	var out []Finished
+	seen := map[string]bool{}
+	add := func(entries []Entry, reason string) {
+		for _, e := range entries {
+			key := e.Repo + "\x00" + e.Branch
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, Finished{Entry: e, Reason: reason})
+		}
+	}
+	add(merged, "merged")
+	add(prMerged, "pr-merged")
+	add(closed, "closed")
+	return out, skipped, nil
+}
+
+// reposOf returns the configured repositories that entries belong to, in
+// config order.
+func (m *Manager) reposOf(entries []Entry) []config.Repository {
+	var repos []config.Repository
+	for _, repo := range m.Config.Repositories {
+		if slices.ContainsFunc(entries, func(e Entry) bool { return e.Repo == repo.Name }) {
+			repos = append(repos, repo)
+		}
+	}
+	return repos
+}
+
+// mergedEntries returns the entries whose branch has been merged into the
 // repository's default branch on origin (origin/<branch from repos.yaml>, else
 // origin/HEAD), whether by a merge commit or a squash or rebase merge. A branch
 // with commits that did not land, or with no commits of its own, is left out.
 // It reflects the last fetch, so run `xr repo sync --update --prune` first.
-// Only worktrees whose branch matches branchPattern are considered, as in List.
-//
-// A repository with nothing to compare against is reported in skipped rather
-// than failing the whole run, if it has a worktree to consider.
-func (m *Manager) MergedEntries(repos []config.Repository, branchPattern string) (merged []Entry, skipped []Outcome, err error) {
-	entries, err := m.List(repos, branchPattern)
-	if err != nil {
-		return nil, nil, err
-	}
-
+func (m *Manager) mergedEntries(entries []Entry) (merged []Entry, skipped []Outcome, err error) {
+	repos := m.reposOf(entries)
 	dirByRepo := m.repoDirs(repos)
 	targets := map[string]string{}
 
@@ -542,13 +625,11 @@ func (m *Manager) MergedEntries(repos []config.Repository, branchPattern string)
 			return nil, nil, fmt.Errorf("resolving default branch of %s: %w", repo.Name, err)
 		}
 		if target == "" {
-			if slices.ContainsFunc(entries, func(e Entry) bool { return e.Repo == repo.Name }) {
-				skipped = append(skipped, Outcome{
-					Repo:   repo.Name,
-					Status: StatusSkipped,
-					Detail: "no origin default branch to compare against (set branch in repos.yaml, or run 'git remote set-head origin --auto')",
-				})
-			}
+			skipped = append(skipped, Outcome{
+				Repo:   repo.Name,
+				Status: StatusSkipped,
+				Detail: "no origin default branch to compare against (set branch in repos.yaml, or run 'git remote set-head origin --auto')",
+			})
 			continue
 		}
 		targets[repo.Name] = target
@@ -573,29 +654,25 @@ func (m *Manager) MergedEntries(repos []config.Repository, branchPattern string)
 	return merged, skipped, nil
 }
 
-// PullRequestEntries returns worktrees finished by their pull request on
+// pullRequestFinished returns the entries finished by their pull request on
 // GitHub: the latest pull request of the branch is in one of states (closed,
-// merged), and the worktree's tip is contained in that pull request's head, so
+// merged), and the entry's tip is contained in that pull request's head, so
 // it holds no commit the pull request did not have. A tip behind the head
 // counts, since review commits are often pushed from elsewhere; a head missing
 // locally is fetched from origin (git.ContainedInPullHead). Branches with no
-// pull request, or another state, are left out. Only worktrees whose branch
-// matches branchPattern are considered, as in List, so no other branch is
-// looked up.
+// pull request, or another state, are left out.
 //
 // It fails as a whole only when gh cannot be used. A failed lookup or fetch
-// keeps the worktree and is reported in skipped, once per repository and
-// message.
-func (m *Manager) PullRequestEntries(repos []config.Repository, branchPattern string, states ...string) (finished []Entry, skipped []Outcome, err error) {
-	entries, err := m.List(repos, branchPattern)
-	if err != nil {
-		return nil, nil, err
-	}
+// keeps the entry and is reported in skipped, once per repository and message.
+func (m *Manager) pullRequestFinished(entries []Entry, states []string) (finished []Entry, skipped []Outcome, err error) {
+	// AttachPullRequests fills in the slice it is given; the caller's entries
+	// stay as they were.
+	entries = slices.Clone(entries)
 	if err := m.AttachPullRequests(entries); err != nil {
 		return nil, nil, err
 	}
 
-	dirByRepo := m.repoDirs(repos)
+	dirByRepo := m.repoDirs(m.reposOf(entries))
 	reported := map[string]bool{}
 	skip := func(repo, detail string) {
 		key := repo + "\x00" + detail

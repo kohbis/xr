@@ -623,7 +623,7 @@ func commitFile(t *testing.T, dir, name string) {
 	runGit(t, dir, "commit", "-q", "-m", name)
 }
 
-func TestMergedEntries(t *testing.T) {
+func TestFinished_Merged(t *testing.T) {
 	m, repo, clone := setupClonedRepo(t)
 	repos := []config.Repository{repo}
 
@@ -652,39 +652,47 @@ func TestMergedEntries(t *testing.T) {
 		{pattern: "feat-x*", want: []string{"feat-x"}},
 	}
 	for _, tt := range tests {
-		merged, skipped, err := m.MergedEntries(repos, tt.pattern)
-		if err != nil {
-			t.Fatalf("MergedEntries(%q) error = %v", tt.pattern, err)
-		}
+		merged, skipped := finishWorktrees(t, m, repos, tt.pattern, FinishOptions{Merged: true})
 		if len(skipped) != 0 {
-			t.Errorf("MergedEntries(%q) skipped = %+v, want none", tt.pattern, skipped)
+			t.Errorf("Finished(%q) skipped = %+v, want none", tt.pattern, skipped)
 		}
-		if got := entryBranches(merged); !slices.Equal(got, tt.want) {
-			t.Errorf("MergedEntries(%q) = %v, want %v", tt.pattern, got, tt.want)
+		if got := finishedBranches(merged); !slices.Equal(got, tt.want) {
+			t.Errorf("Finished(%q) = %v, want %v", tt.pattern, got, tt.want)
 		}
 	}
 }
 
-func entryBranches(entries []Entry) []string {
-	branches := make([]string, 0, len(entries))
-	for _, e := range entries {
-		branches = append(branches, e.Branch)
+// finishWorktrees judges the worktrees of repos whose branch matches pattern.
+func finishWorktrees(t *testing.T, m *Manager, repos []config.Repository, pattern string, opts FinishOptions) ([]Finished, []Outcome) {
+	t.Helper()
+	entries, err := m.List(repos, pattern)
+	if err != nil {
+		t.Fatalf("List(%q) error = %v", pattern, err)
+	}
+	finished, skipped, err := m.Finished(entries, opts)
+	if err != nil {
+		t.Fatalf("Finished(%q, %+v) error = %v", pattern, opts, err)
+	}
+	return finished, skipped
+}
+
+func finishedBranches(finished []Finished) []string {
+	branches := make([]string, 0, len(finished))
+	for _, f := range finished {
+		branches = append(branches, f.Entry.Branch)
 	}
 	slices.Sort(branches)
 	return branches
 }
 
-func TestMergedEntries_NoOriginIsSkipped(t *testing.T) {
+func TestFinished_MergedNoOriginIsSkipped(t *testing.T) {
 	m, repo := setupRepo(t)
 	repos := []config.Repository{repo}
 	if _, err := m.Add("feat-x", repos, AddOptions{Create: true}); err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
 
-	merged, skipped, err := m.MergedEntries(repos, "")
-	if err != nil {
-		t.Fatalf("MergedEntries() error = %v", err)
-	}
+	merged, skipped := finishWorktrees(t, m, repos, "", FinishOptions{Merged: true})
 	if len(merged) != 0 {
 		t.Errorf("merged = %+v, want none", merged)
 	}
@@ -693,10 +701,7 @@ func TestMergedEntries_NoOriginIsSkipped(t *testing.T) {
 	}
 
 	// A repository with no worktree matching the pattern has nothing to skip.
-	_, skipped, err = m.MergedEntries(repos, "feat-merged*")
-	if err != nil {
-		t.Fatalf("MergedEntries() error = %v", err)
-	}
+	_, skipped = finishWorktrees(t, m, repos, "feat-merged*", FinishOptions{Merged: true})
 	if len(skipped) != 0 {
 		t.Errorf("skipped with a pattern matching nothing = %+v, want none", skipped)
 	}
@@ -773,7 +778,7 @@ func publishPullHead(t *testing.T, root, clone, branch string, number int) strin
 	return gitOutput(t, other, "rev-parse", "HEAD")
 }
 
-func TestPullRequestEntries(t *testing.T) {
+func TestFinished_PullRequests(t *testing.T) {
 	m, repo, clone := setupClonedRepo(t)
 	repos := []config.Repository{repo}
 	branches := []string{"feat-merged", "feat-x", "feat-wip", "feat-closed", "feat-closed-moved", "feat-pr", "feat-open", "feat-none", "feat-err"}
@@ -819,12 +824,18 @@ func TestPullRequestEntries(t *testing.T) {
 		return nil, nil
 	}
 
-	finished, skipped, err := m.PullRequestEntries(repos, "", github.StateMerged, github.StateClosed)
-	if err != nil {
-		t.Fatalf("PullRequestEntries() error = %v", err)
+	finished, skipped := finishWorktrees(t, m, repos, "", FinishOptions{PRMerged: true, Closed: true})
+	if got := finishedBranches(finished); !slices.Equal(got, []string{"feat-closed", "feat-merged", "feat-x"}) {
+		t.Errorf("Finished() = %v, want [feat-closed feat-merged feat-x]", got)
 	}
-	if got := entryBranches(finished); !slices.Equal(got, []string{"feat-closed", "feat-merged", "feat-x"}) {
-		t.Errorf("PullRequestEntries() = %v, want [feat-closed feat-merged feat-x]", got)
+	for _, f := range finished {
+		want := "pr-merged"
+		if f.Entry.Branch == "feat-closed" {
+			want = "closed"
+		}
+		if f.Reason != want {
+			t.Errorf("%s reason = %q, want %q", f.Entry.Branch, f.Reason, want)
+		}
 	}
 	if got := skippedDetails(skipped); len(got) != 2 || !strings.Contains(got[0], "#99") || !strings.Contains(got[1], "lookup failed") {
 		t.Errorf("skipped = %q, want the unfetchable head of #99 and the failed lookup", got)
@@ -834,31 +845,25 @@ func TestPullRequestEntries(t *testing.T) {
 	}
 
 	// Only the asked states count, and other heads are not fetched.
-	finished, skipped, err = m.PullRequestEntries(repos, "", github.StateClosed)
-	if err != nil {
-		t.Fatalf("PullRequestEntries(closed) error = %v", err)
-	}
-	if got := entryBranches(finished); !slices.Equal(got, []string{"feat-closed"}) {
-		t.Errorf("PullRequestEntries(closed) = %v, want [feat-closed]", got)
+	finished, skipped = finishWorktrees(t, m, repos, "", FinishOptions{Closed: true})
+	if got := finishedBranches(finished); !slices.Equal(got, []string{"feat-closed"}) {
+		t.Errorf("Finished(closed) = %v, want [feat-closed]", got)
 	}
 	if got := skippedDetails(skipped); len(got) != 1 || !strings.Contains(got[0], "lookup failed") {
-		t.Errorf("PullRequestEntries(closed) skipped = %q, want only the failed lookup", got)
+		t.Errorf("Finished(closed) skipped = %q, want only the failed lookup", got)
 	}
 
 	// A pattern leaves other branches out before gh is asked about them.
 	lookedUp = nil
-	finished, skipped, err = m.PullRequestEntries(repos, "feat-x*", github.StateMerged, github.StateClosed)
-	if err != nil {
-		t.Fatalf("PullRequestEntries(feat-x*) error = %v", err)
-	}
-	if got := entryBranches(finished); !slices.Equal(got, []string{"feat-x"}) {
-		t.Errorf("PullRequestEntries(feat-x*) = %v, want [feat-x]", got)
+	finished, skipped = finishWorktrees(t, m, repos, "feat-x*", FinishOptions{PRMerged: true, Closed: true})
+	if got := finishedBranches(finished); !slices.Equal(got, []string{"feat-x"}) {
+		t.Errorf("Finished(feat-x*) = %v, want [feat-x]", got)
 	}
 	if len(skipped) != 0 {
-		t.Errorf("PullRequestEntries(feat-x*) skipped = %+v, want none", skipped)
+		t.Errorf("Finished(feat-x*) skipped = %+v, want none", skipped)
 	}
 	if !slices.Equal(lookedUp, []string{"feat-x"}) {
-		t.Errorf("PullRequestEntries(feat-x*) looked up %v, want only feat-x", lookedUp)
+		t.Errorf("Finished(feat-x*) looked up %v, want only feat-x", lookedUp)
 	}
 }
 
