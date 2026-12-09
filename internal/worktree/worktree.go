@@ -358,6 +358,71 @@ func (r *Result) Counts() (changed, skipped, failed int) {
 	return changed, skipped, failed
 }
 
+// RepoSummary folds the outcomes of one repository into one entry.
+type RepoSummary struct {
+	Repo string
+	// Status is the most severe status among the repository's outcomes:
+	// failed, then the first change (created, removed, pruned, deleted), then
+	// preview, then skipped.
+	Status string
+	// Error joins the details of the failed outcomes, each prefixed with its
+	// branch when it has one; empty when none failed.
+	Error string
+	// Counts is the number of outcomes per status.
+	Counts map[string]int
+}
+
+// ByRepo returns one summary per repository, in the order each repository
+// first appears in Outcomes.
+func (r *Result) ByRepo() []RepoSummary {
+	var (
+		summaries []RepoSummary
+		index     = map[string]int{}
+		errs      = map[string][]string{}
+	)
+	for _, o := range r.Outcomes {
+		i, ok := index[o.Repo]
+		if !ok {
+			i = len(summaries)
+			index[o.Repo] = i
+			summaries = append(summaries, RepoSummary{Repo: o.Repo, Counts: map[string]int{}})
+		}
+		s := &summaries[i]
+		s.Counts[o.Status]++
+		if severity(o.Status) > severity(s.Status) {
+			s.Status = o.Status
+		}
+		if o.Status == StatusFailed {
+			detail := o.Detail
+			if o.Branch != "" {
+				detail = o.Branch + ": " + detail
+			}
+			errs[o.Repo] = append(errs[o.Repo], detail)
+		}
+	}
+	for i := range summaries {
+		summaries[i].Error = strings.Join(errs[summaries[i].Repo], "; ")
+	}
+	return summaries
+}
+
+// severity ranks statuses for ByRepo. Changes rank equal, so the first one
+// seen is kept.
+func severity(status string) int {
+	switch status {
+	case StatusFailed:
+		return 4
+	case StatusCreated, StatusRemoved, StatusPruned, StatusDeleted:
+		return 3
+	case StatusPreview:
+		return 2
+	case StatusSkipped:
+		return 1
+	default:
+		return 0
+	}
+}
+
 // AddOptions configures Add.
 type AddOptions struct {
 	// Create allows creating the branch when it exists neither locally nor on
