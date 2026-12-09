@@ -74,6 +74,22 @@ func WorktreeRemove(repoPath, dir string, force bool) error {
 	return RunQuiet(repoPath, args...)
 }
 
+// DeleteBranch deletes the local branch of the repository at repoPath, with
+// its branch.<name>.* configuration, only while its tip is still expectedHead.
+// A branch that moved holds commits the caller never looked at, so it is kept
+// and an error says so. It uses -D because a branch merged by squash or rebase
+// is not an ancestor of anything local, and -d would refuse it.
+func DeleteBranch(repoPath, branch, expectedHead string) error {
+	out, err := RunOutput(repoPath, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	if err != nil {
+		return fmt.Errorf("resolving branch %s: %w", branch, err)
+	}
+	if head := strings.TrimSpace(string(out)); head != expectedHead {
+		return fmt.Errorf("branch %s moved to %s since it was checked", branch, head)
+	}
+	return RunQuiet(repoPath, "branch", "-D", branch)
+}
+
 // WorktreePrune drops administrative entries for worktrees whose directory is
 // gone, and returns git's verbose report of what was (or, with dryRun, would be)
 // removed. An empty report means there was nothing to prune.

@@ -278,7 +278,7 @@ func TestAddListRemove(t *testing.T) {
 		t.Errorf("len(List(\"bugfix*\")) = %d, want 0", len(none))
 	}
 
-	removeResult, err := m.Remove(entries, false, false)
+	removeResult, err := m.Remove(entries, RemoveOptions{})
 	if err != nil {
 		t.Fatalf("Remove() error = %v", err)
 	}
@@ -291,6 +291,105 @@ func TestAddListRemove(t *testing.T) {
 	// The intermediate "feature" directory of the nested branch must be gone too.
 	if _, err := os.Stat(filepath.Join(m.WorktreesDir(), "api")); !os.IsNotExist(err) {
 		t.Errorf("empty parent directories were not cleaned up: %v", err)
+	}
+}
+
+// addEntry creates a worktree for branch in repo and returns its List entry.
+func addEntry(t *testing.T, m *Manager, repo config.Repository, branch string) Entry {
+	t.Helper()
+	repos := []config.Repository{repo}
+	if _, err := m.Add(branch, repos, AddOptions{Create: true}); err != nil {
+		t.Fatalf("Add() error = %v", err)
+	}
+	entries, err := m.List(repos, branch)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("List(%q) = %+v, %v; want one entry", branch, entries, err)
+	}
+	return entries[0]
+}
+
+func branchExists(t *testing.T, dir, branch string) bool {
+	t.Helper()
+	cmd := exec.Command("git", "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	cmd.Dir = dir
+	return cmd.Run() == nil
+}
+
+func TestRemove_DeleteBranch(t *testing.T) {
+	m, repo := setupRepo(t)
+	dir, err := m.RepoDir(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := addEntry(t, m, repo, "feat-merged")
+
+	result, err := m.Remove([]Entry{entry}, RemoveOptions{DeleteBranch: true})
+	if err != nil {
+		t.Fatalf("Remove() error = %v", err)
+	}
+	got := result.Outcomes[0]
+	if got.Status != StatusRemoved || !got.BranchDeleted {
+		t.Fatalf("Remove() outcome = %+v, want removed with the branch deleted", got)
+	}
+	if _, err := os.Stat(entry.Path); !os.IsNotExist(err) {
+		t.Errorf("worktree directory still present: %v", err)
+	}
+	if branchExists(t, dir, "feat-merged") {
+		t.Error("branch feat-merged still exists")
+	}
+}
+
+// A commit made after List is work nobody judged finished, so the branch
+// stays even though the worktree is gone.
+func TestRemove_DeleteBranchKeepsMovedBranch(t *testing.T) {
+	m, repo := setupRepo(t)
+	dir, err := m.RepoDir(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := addEntry(t, m, repo, "feat-merged")
+	if err := os.WriteFile(filepath.Join(entry.Path, "later.txt"), []byte("later\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, entry.Path, "add", "later.txt")
+	runGit(t, entry.Path, "commit", "-m", "later", "--no-gpg-sign")
+
+	result, err := m.Remove([]Entry{entry}, RemoveOptions{DeleteBranch: true})
+	if err != nil {
+		t.Fatalf("Remove() error = %v", err)
+	}
+	got := result.Outcomes[0]
+	if got.Status != StatusFailed || got.BranchDeleted {
+		t.Fatalf("Remove() outcome = %+v, want failed with the branch kept", got)
+	}
+	if _, err := os.Stat(entry.Path); !os.IsNotExist(err) {
+		t.Errorf("worktree directory still present: %v", err)
+	}
+	if !branchExists(t, dir, "feat-merged") {
+		t.Error("branch feat-merged was deleted although it moved")
+	}
+}
+
+func TestRemove_DeleteBranchDryRun(t *testing.T) {
+	m, repo := setupRepo(t)
+	dir, err := m.RepoDir(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := addEntry(t, m, repo, "feat-merged")
+
+	result, err := m.Remove([]Entry{entry}, RemoveOptions{DeleteBranch: true, DryRun: true})
+	if err != nil {
+		t.Fatalf("Remove() error = %v", err)
+	}
+	if got := result.Outcomes[0]; got.Status != StatusPreview || got.BranchDeleted {
+		t.Fatalf("Remove() outcome = %+v, want a preview", got)
+	}
+	if _, err := os.Stat(entry.Path); err != nil {
+		t.Errorf("dry run removed the worktree: %v", err)
+	}
+	if !branchExists(t, dir, "feat-merged") {
+		t.Error("dry run deleted branch feat-merged")
 	}
 }
 
