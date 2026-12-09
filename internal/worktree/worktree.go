@@ -494,11 +494,12 @@ func (m *Manager) pruneOne(repo config.Repository, dryRun bool) Outcome {
 // origin/HEAD), whether by a merge commit or a squash or rebase merge. A branch
 // with commits that did not land, or with no commits of its own, is left out.
 // It reflects the last fetch, so run `xr repo sync --update --prune` first.
+// Only worktrees whose branch matches branchPattern are considered, as in List.
 //
 // A repository with nothing to compare against is reported in skipped rather
-// than failing the whole run.
-func (m *Manager) MergedEntries(repos []config.Repository) (merged []Entry, skipped []Outcome, err error) {
-	entries, err := m.List(repos, "")
+// than failing the whole run, if it has a worktree to consider.
+func (m *Manager) MergedEntries(repos []config.Repository, branchPattern string) (merged []Entry, skipped []Outcome, err error) {
+	entries, err := m.List(repos, branchPattern)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -551,12 +552,13 @@ func (m *Manager) MergedEntries(repos []config.Repository) (merged []Entry, skip
 // was closed without merging, and whose branch has not moved since: a commit
 // made after the pull request was closed means the work went on, so the
 // worktree is kept. Branches with no pull request, or whose latest one is open
-// or merged, are left out.
+// or merged, are left out. Only worktrees whose branch matches branchPattern are
+// considered, as in List, so no other branch is looked up.
 //
 // It fails as a whole only when gh cannot be used. A repository whose lookup
 // fails is reported in skipped, once.
-func (m *Manager) ClosedEntries(repos []config.Repository) (closed []Entry, skipped []Outcome, err error) {
-	entries, err := m.List(repos, "")
+func (m *Manager) ClosedEntries(repos []config.Repository, branchPattern string) (closed []Entry, skipped []Outcome, err error) {
+	entries, err := m.List(repos, branchPattern)
 	if err != nil {
 		return nil, nil, err
 	}

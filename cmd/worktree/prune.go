@@ -11,6 +11,7 @@ import (
 var (
 	pruneRepos  []string
 	pruneTags   []string
+	pruneBranch string
 	pruneMerged bool
 	pruneClosed bool
 	pruneDryRun bool
@@ -41,12 +42,22 @@ repository whose origin is not on GitHub is skipped.
 Removal requires confirmation or --yes, stops at worktrees with uncommitted
 changes, and keeps the local branch.
 
+With -b, --merged and --closed consider only worktrees whose branch matches the
+glob, so cleaning up one task leaves the finished worktrees of other tasks in
+place. -b needs --merged or --closed.
+
 Examples:
   xr worktree prune
   xr repo sync --update --prune && xr worktree prune --merged
-  xr worktree prune --merged --closed --dry-run`,
+  xr worktree prune --merged --closed --dry-run
+  xr worktree prune --merged --closed -b 'feat-x*' --yes`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// Plain 'git worktree prune' is per repository, so -b alone would
+		// silently scope nothing.
+		if pruneBranch != "" && !pruneMerged && !pruneClosed {
+			return fmt.Errorf("--branch needs --merged or --closed")
+		}
 		m, err := newManager(cmd)
 		if err != nil {
 			return err
@@ -59,7 +70,7 @@ Examples:
 		combined := &wt.Result{}
 
 		if pruneMerged || pruneClosed {
-			candidates, skipped, err := finishedEntries(m, repos)
+			candidates, skipped, err := finishedEntries(m, repos, pruneBranch)
 			if err != nil {
 				return err
 			}
@@ -118,13 +129,14 @@ type finished struct {
 // finishedEntries collects the worktrees selected by --merged and --closed, in
 // that order, listing a worktree matched by both once, as merged. --closed is
 // resolved first, so a missing or disabled gh fails before anything is listed.
-func finishedEntries(m *wt.Manager, repos []config.Repository) ([]finished, []wt.Outcome, error) {
+// Only branches matching branchPattern are considered.
+func finishedEntries(m *wt.Manager, repos []config.Repository, branchPattern string) ([]finished, []wt.Outcome, error) {
 	var (
 		closed, merged []wt.Entry
 		skipped        []wt.Outcome
 	)
 	if pruneClosed {
-		c, s, err := m.ClosedEntries(repos)
+		c, s, err := m.ClosedEntries(repos, branchPattern)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -132,7 +144,7 @@ func finishedEntries(m *wt.Manager, repos []config.Repository) ([]finished, []wt
 		skipped = append(skipped, s...)
 	}
 	if pruneMerged {
-		mg, s, err := m.MergedEntries(repos)
+		mg, s, err := m.MergedEntries(repos, branchPattern)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -159,6 +171,7 @@ func finishedEntries(m *wt.Manager, repos []config.Repository) ([]finished, []wt
 func init() {
 	pruneCmd.Flags().StringArrayVarP(&pruneRepos, "repo", "r", nil, "limit to a repository (repeatable)")
 	pruneCmd.Flags().StringArrayVarP(&pruneTags, "tag", "t", nil, "limit to repos with any of these tags (repeatable)")
+	pruneCmd.Flags().StringVarP(&pruneBranch, "branch", "b", "", "filter --merged and --closed by branch glob pattern (e.g. 'feat-x*')")
 	pruneCmd.Flags().BoolVar(&pruneMerged, "merged", false, "also remove worktrees whose branch is merged into origin's default branch")
 	pruneCmd.Flags().BoolVar(&pruneClosed, "closed", false, "also remove worktrees whose pull request was closed without merging (uses gh)")
 	pruneCmd.Flags().BoolVar(&pruneDryRun, "dry-run", false, "preview only, remove nothing")
