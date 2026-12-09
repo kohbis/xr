@@ -45,6 +45,7 @@ A source starting with `/` or `~` is a `symlink` when `type` is omitted; any oth
 | Worktrees | `xr worktree` |
 | Pull request of each worktree | `xr worktree list --pr` |
 | Clean up finished worktrees | `xr repo sync --update --prune`, then `xr worktree prune --merged --pr-merged --closed --delete-branch --dry-run`, then the same with `--yes` |
+| Delete finished branches that have no worktree | `xr repo sync --update --prune`, then `xr branch prune --merged --pr-merged --closed --dry-run`, then the same with `--yes` |
 | Absolute path of each repo | `xr exec -- sh -c 'echo "$XR_REPO_NAME $XR_REPO_PATH"'` |
 | Run / search / diff in a task's worktrees | `xr exec --worktree GLOB -- <command>` (also `search`, `diff`) |
 | Directory layout | `xr tree` |
@@ -59,14 +60,14 @@ A task is a branch name shared by the repositories it touches; xr stores nothing
 1. `xr repo sync --update` so origin is current, then `xr worktree add feat-x -r api -r web --create`. The branch starts from `origin/<branch>` of each repository's repos.yaml `branch`.
 2. Work and test in the task's worktrees: `xr exec --worktree 'feat-x*' -- go test ./...`, `xr search --worktree 'feat-x*' PATTERN`, `xr diff --worktree 'feat-x*'`.
 3. Open pull requests per repository (for example `xr exec --worktree 'feat-x*' -- gh pr create --fill`), then follow them with `xr worktree list -b 'feat-x*' --pr --json`.
-4. Once they are merged or closed: `xr repo sync --update --prune`, then `xr worktree prune --merged --pr-merged --closed -b 'feat-x*' --delete-branch --dry-run`. Check the listed worktrees, then run the same command with `--yes` in place of `--dry-run`.
+4. Once they are merged or closed: `xr repo sync --update --prune`, then `xr worktree prune --merged --pr-merged --closed -b 'feat-x*' --delete-branch --dry-run`. Check the listed worktrees, then run the same command with `--yes` in place of `--dry-run`. Branches of the task without a worktree are left; delete them with `xr branch prune --merged --pr-merged --closed -b 'feat-x*' --dry-run`, then the same with `--yes`.
 
 ## Running unattended
 
 - `xr init` prompts and refuses `--non-interactive`. Materialize a committed `repos.yaml` with `xr repo sync --clone-missing`.
-- `--non-interactive` fails instead of prompting. `--yes` confirms writes and destructive actions (`repo import`, `repo remove`, `repo gitignore`, `worktree remove`, `worktree prune --merged` / `--pr-merged` / `--closed`).
+- `--non-interactive` fails instead of prompting. `--yes` confirms writes and destructive actions (`repo import`, `repo remove`, `repo gitignore`, `worktree remove`, `worktree prune --merged` / `--pr-merged` / `--closed`, `branch prune`).
 - `xr repo sync` prompts on a dirty checkout unless `--allow-dirty` or `--yes` is set. `--jobs` above 1 cannot prompt, so pass one of those or dirty repositories are skipped.
-- Commands that report per-repository results (`repo sync`, `exec`, `worktree add` / `remove` / `prune`, `search`, `diff pattern`) exit non-zero when any repository failed. A repository missing from the workspace is skipped, not failed. `repo list` always exits 0.
+- Commands that report per-repository results (`repo sync`, `exec`, `worktree add` / `remove` / `prune`, `branch prune`, `search`, `diff pattern`) exit non-zero when any repository failed. A repository missing from the workspace is skipped, not failed. `repo list` always exits 0.
 - `xr doctor` exits non-zero only when a required tool is missing or `repos.yaml` cannot be parsed. A workspace that has not been cloned, a missing `rg`, a missing or logged-out `gh`, no config at all, or a repository that drifted from its `repos.yaml` entry (other branch, other `origin`, symlink elsewhere or dangling, not a git repository) are warnings and exit 0. Drift is listed per repository under the `repositories` check (`issues` in `--json`).
 
 ## Constraints
@@ -79,7 +80,7 @@ A task is a branch name shared by the repositories it touches; xr stores nothing
 
 `exec`, `search` and `diff` (every mode) take `--worktree GLOB` to run on the worktrees of the selected repositories whose branch matches, instead of the workspace checkouts: `xr exec --worktree 'feat-x*' -- go test ./...`. Each worktree is reported as `repo@branch` (also `XR_REPO_NAME` in `exec`); `-r` / `-t` still choose the repositories. A glob that matches nothing runs nothing and exits 0.
 
-**GitHub flags** (`worktree list --pr`, `worktree prune --pr-merged` / `--closed`, `repo import --github`) read GitHub through `gh` and need it installed and logged in. A repository whose origin is not on GitHub is reported, not failed. `XR_NO_GH=1` turns `gh` off: those flags fail and nothing else changes.
+**GitHub flags** (`worktree list --pr`, `worktree prune --pr-merged` / `--closed`, `branch prune --pr-merged` / `--closed`, `repo import --github`) read GitHub through `gh` and need it installed and logged in. A repository whose origin is not on GitHub is reported, not failed. `XR_NO_GH=1` turns `gh` off: those flags fail and nothing else changes.
 
 **`xr repo gitignore`** does not write `.gitignore` unless `--yes` is passed or the prompt is answered.
 
@@ -92,6 +93,7 @@ A task is a branch name shared by the repositories it touches; xr stores nothing
 | `xr repo import` | yes (needs `--dry-run` or `--yes`) | no |
 | `xr search`, `xr exec`, `xr doctor` | yes | no |
 | `xr worktree list` / `add` / `remove` / `prune` | yes | no |
+| `xr branch prune` | yes | no |
 | `xr diff file` / `pattern` / `history` | yes | yes |
 | `xr diff` (git diff) | no | no |
 

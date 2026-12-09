@@ -3,8 +3,6 @@ package worktree
 import (
 	"fmt"
 
-	"github.com/kohbis/xr/internal/config"
-	"github.com/kohbis/xr/internal/github"
 	wt "github.com/kohbis/xr/internal/worktree"
 	"github.com/spf13/cobra"
 )
@@ -88,7 +86,11 @@ Examples:
 		combined := &wt.Result{}
 
 		if removesFinished {
-			candidates, skipped, err := finishedEntries(m, repos, pruneBranch)
+			entries, err := m.List(repos, pruneBranch)
+			if err != nil {
+				return err
+			}
+			candidates, skipped, err := m.Finished(entries, wt.FinishOptions{Merged: pruneMerged, PRMerged: prunePRMerged, Closed: pruneClosed})
 			if err != nil {
 				return err
 			}
@@ -105,7 +107,7 @@ Examples:
 						fmt.Printf("The following worktree(s) are finished:\n")
 					}
 					for _, c := range candidates {
-						fmt.Printf("  - %-20s %-24s %-8s %s\n", c.entry.Repo, c.entry.Branch, c.reason, displayPath(c.entry.Path))
+						fmt.Printf("  - %-20s %-24s %-8s %s\n", c.Entry.Repo, c.Entry.Branch, c.Reason, displayPath(c.Entry.Path))
 					}
 				}
 				if !pruneDryRun {
@@ -121,11 +123,11 @@ Examples:
 						return nil
 					}
 				}
-				entries := make([]wt.Entry, 0, len(candidates))
+				finished := make([]wt.Entry, 0, len(candidates))
 				for _, c := range candidates {
-					entries = append(entries, c.entry)
+					finished = append(finished, c.Entry)
 				}
-				result, err := m.Remove(entries, wt.RemoveOptions{DryRun: pruneDryRun, DeleteBranch: pruneDeleteBranch})
+				result, err := m.Remove(finished, wt.RemoveOptions{DryRun: pruneDryRun, DeleteBranch: pruneDeleteBranch})
 				if err != nil {
 					return err
 				}
@@ -141,68 +143,6 @@ Examples:
 
 		return reportResult(cmd, "worktree prune", combined, pruneJSON)
 	},
-}
-
-type finished struct {
-	entry  wt.Entry
-	reason string // "merged", "pr-merged" or "closed"
-}
-
-// finishedEntries collects the worktrees selected by --merged, --pr-merged and
-// --closed, in that order, listing a worktree matched by several once, with
-// the first reason. The pull request flags are resolved first, so a missing or
-// disabled gh fails before anything is listed. Only branches matching
-// branchPattern are considered.
-func finishedEntries(m *wt.Manager, repos []config.Repository, branchPattern string) ([]finished, []wt.Outcome, error) {
-	var (
-		merged, prMerged, closed []wt.Entry
-		skipped                  []wt.Outcome
-		states                   []string
-	)
-	if prunePRMerged {
-		states = append(states, github.StateMerged)
-	}
-	if pruneClosed {
-		states = append(states, github.StateClosed)
-	}
-	if len(states) > 0 {
-		e, s, err := m.PullRequestEntries(repos, branchPattern, states...)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, entry := range e {
-			if entry.PR.State == github.StateMerged {
-				prMerged = append(prMerged, entry)
-			} else {
-				closed = append(closed, entry)
-			}
-		}
-		skipped = append(skipped, s...)
-	}
-	if pruneMerged {
-		mg, s, err := m.MergedEntries(repos, branchPattern)
-		if err != nil {
-			return nil, nil, err
-		}
-		merged = mg
-		skipped = append(s, skipped...)
-	}
-
-	var out []finished
-	seen := map[string]bool{}
-	add := func(entries []wt.Entry, reason string) {
-		for _, e := range entries {
-			if seen[e.Path] {
-				continue
-			}
-			seen[e.Path] = true
-			out = append(out, finished{entry: e, reason: reason})
-		}
-	}
-	add(merged, "merged")
-	add(prMerged, "pr-merged")
-	add(closed, "closed")
-	return out, skipped, nil
 }
 
 func init() {

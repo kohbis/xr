@@ -1,6 +1,7 @@
 package git
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -94,5 +95,25 @@ func TestDeleteBranch_MovedIsKept(t *testing.T) {
 	}
 	if ok, err := RefExists(dir, "refs/heads/feat-merged"); err != nil || !ok {
 		t.Errorf("branch that moved was deleted (exists=%v, err=%v)", ok, err)
+	}
+}
+
+func TestLocalBranches(t *testing.T) {
+	dir := setupMergeRepo(t)
+	commitOn(t, dir, "feat/x", true, "a.txt")
+	runGit(t, dir, "checkout", "-q", "main")
+	// A tag with a branch's name makes the short ref name ambiguous.
+	runGit(t, dir, "tag", "feat/x", "main")
+
+	got, err := LocalBranches(dir)
+	if err != nil {
+		t.Fatalf("LocalBranches() error = %v", err)
+	}
+	want := []Branch{
+		{Name: "feat/x", Head: strings.TrimSpace(runGit(t, dir, "rev-parse", "refs/heads/feat/x"))},
+		{Name: "main", Head: strings.TrimSpace(runGit(t, dir, "rev-parse", "refs/heads/main"))},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("LocalBranches() = %+v, want %+v", got, want)
 	}
 }

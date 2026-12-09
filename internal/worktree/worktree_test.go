@@ -623,7 +623,7 @@ func commitFile(t *testing.T, dir, name string) {
 	runGit(t, dir, "commit", "-q", "-m", name)
 }
 
-func TestMergedEntries(t *testing.T) {
+func TestFinished_Merged(t *testing.T) {
 	m, repo, clone := setupClonedRepo(t)
 	repos := []config.Repository{repo}
 
@@ -652,39 +652,47 @@ func TestMergedEntries(t *testing.T) {
 		{pattern: "feat-x*", want: []string{"feat-x"}},
 	}
 	for _, tt := range tests {
-		merged, skipped, err := m.MergedEntries(repos, tt.pattern)
-		if err != nil {
-			t.Fatalf("MergedEntries(%q) error = %v", tt.pattern, err)
-		}
+		merged, skipped := finishWorktrees(t, m, repos, tt.pattern, FinishOptions{Merged: true})
 		if len(skipped) != 0 {
-			t.Errorf("MergedEntries(%q) skipped = %+v, want none", tt.pattern, skipped)
+			t.Errorf("Finished(%q) skipped = %+v, want none", tt.pattern, skipped)
 		}
-		if got := entryBranches(merged); !slices.Equal(got, tt.want) {
-			t.Errorf("MergedEntries(%q) = %v, want %v", tt.pattern, got, tt.want)
+		if got := finishedBranches(merged); !slices.Equal(got, tt.want) {
+			t.Errorf("Finished(%q) = %v, want %v", tt.pattern, got, tt.want)
 		}
 	}
 }
 
-func entryBranches(entries []Entry) []string {
-	branches := make([]string, 0, len(entries))
-	for _, e := range entries {
-		branches = append(branches, e.Branch)
+// finishWorktrees judges the worktrees of repos whose branch matches pattern.
+func finishWorktrees(t *testing.T, m *Manager, repos []config.Repository, pattern string, opts FinishOptions) ([]Finished, []Outcome) {
+	t.Helper()
+	entries, err := m.List(repos, pattern)
+	if err != nil {
+		t.Fatalf("List(%q) error = %v", pattern, err)
+	}
+	finished, skipped, err := m.Finished(entries, opts)
+	if err != nil {
+		t.Fatalf("Finished(%q, %+v) error = %v", pattern, opts, err)
+	}
+	return finished, skipped
+}
+
+func finishedBranches(finished []Finished) []string {
+	branches := make([]string, 0, len(finished))
+	for _, f := range finished {
+		branches = append(branches, f.Entry.Branch)
 	}
 	slices.Sort(branches)
 	return branches
 }
 
-func TestMergedEntries_NoOriginIsSkipped(t *testing.T) {
+func TestFinished_MergedNoOriginIsSkipped(t *testing.T) {
 	m, repo := setupRepo(t)
 	repos := []config.Repository{repo}
 	if _, err := m.Add("feat-x", repos, AddOptions{Create: true}); err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
 
-	merged, skipped, err := m.MergedEntries(repos, "")
-	if err != nil {
-		t.Fatalf("MergedEntries() error = %v", err)
-	}
+	merged, skipped := finishWorktrees(t, m, repos, "", FinishOptions{Merged: true})
 	if len(merged) != 0 {
 		t.Errorf("merged = %+v, want none", merged)
 	}
@@ -693,10 +701,7 @@ func TestMergedEntries_NoOriginIsSkipped(t *testing.T) {
 	}
 
 	// A repository with no worktree matching the pattern has nothing to skip.
-	_, skipped, err = m.MergedEntries(repos, "feat-merged*")
-	if err != nil {
-		t.Fatalf("MergedEntries() error = %v", err)
-	}
+	_, skipped = finishWorktrees(t, m, repos, "feat-merged*", FinishOptions{Merged: true})
 	if len(skipped) != 0 {
 		t.Errorf("skipped with a pattern matching nothing = %+v, want none", skipped)
 	}
@@ -773,7 +778,7 @@ func publishPullHead(t *testing.T, root, clone, branch string, number int) strin
 	return gitOutput(t, other, "rev-parse", "HEAD")
 }
 
-func TestPullRequestEntries(t *testing.T) {
+func TestFinished_PullRequests(t *testing.T) {
 	m, repo, clone := setupClonedRepo(t)
 	repos := []config.Repository{repo}
 	branches := []string{"feat-merged", "feat-x", "feat-wip", "feat-closed", "feat-closed-moved", "feat-pr", "feat-open", "feat-none", "feat-err"}
@@ -819,12 +824,18 @@ func TestPullRequestEntries(t *testing.T) {
 		return nil, nil
 	}
 
-	finished, skipped, err := m.PullRequestEntries(repos, "", github.StateMerged, github.StateClosed)
-	if err != nil {
-		t.Fatalf("PullRequestEntries() error = %v", err)
+	finished, skipped := finishWorktrees(t, m, repos, "", FinishOptions{PRMerged: true, Closed: true})
+	if got := finishedBranches(finished); !slices.Equal(got, []string{"feat-closed", "feat-merged", "feat-x"}) {
+		t.Errorf("Finished() = %v, want [feat-closed feat-merged feat-x]", got)
 	}
-	if got := entryBranches(finished); !slices.Equal(got, []string{"feat-closed", "feat-merged", "feat-x"}) {
-		t.Errorf("PullRequestEntries() = %v, want [feat-closed feat-merged feat-x]", got)
+	for _, f := range finished {
+		want := "pr-merged"
+		if f.Entry.Branch == "feat-closed" {
+			want = "closed"
+		}
+		if f.Reason != want {
+			t.Errorf("%s reason = %q, want %q", f.Entry.Branch, f.Reason, want)
+		}
 	}
 	if got := skippedDetails(skipped); len(got) != 2 || !strings.Contains(got[0], "#99") || !strings.Contains(got[1], "lookup failed") {
 		t.Errorf("skipped = %q, want the unfetchable head of #99 and the failed lookup", got)
@@ -834,31 +845,25 @@ func TestPullRequestEntries(t *testing.T) {
 	}
 
 	// Only the asked states count, and other heads are not fetched.
-	finished, skipped, err = m.PullRequestEntries(repos, "", github.StateClosed)
-	if err != nil {
-		t.Fatalf("PullRequestEntries(closed) error = %v", err)
-	}
-	if got := entryBranches(finished); !slices.Equal(got, []string{"feat-closed"}) {
-		t.Errorf("PullRequestEntries(closed) = %v, want [feat-closed]", got)
+	finished, skipped = finishWorktrees(t, m, repos, "", FinishOptions{Closed: true})
+	if got := finishedBranches(finished); !slices.Equal(got, []string{"feat-closed"}) {
+		t.Errorf("Finished(closed) = %v, want [feat-closed]", got)
 	}
 	if got := skippedDetails(skipped); len(got) != 1 || !strings.Contains(got[0], "lookup failed") {
-		t.Errorf("PullRequestEntries(closed) skipped = %q, want only the failed lookup", got)
+		t.Errorf("Finished(closed) skipped = %q, want only the failed lookup", got)
 	}
 
 	// A pattern leaves other branches out before gh is asked about them.
 	lookedUp = nil
-	finished, skipped, err = m.PullRequestEntries(repos, "feat-x*", github.StateMerged, github.StateClosed)
-	if err != nil {
-		t.Fatalf("PullRequestEntries(feat-x*) error = %v", err)
-	}
-	if got := entryBranches(finished); !slices.Equal(got, []string{"feat-x"}) {
-		t.Errorf("PullRequestEntries(feat-x*) = %v, want [feat-x]", got)
+	finished, skipped = finishWorktrees(t, m, repos, "feat-x*", FinishOptions{PRMerged: true, Closed: true})
+	if got := finishedBranches(finished); !slices.Equal(got, []string{"feat-x"}) {
+		t.Errorf("Finished(feat-x*) = %v, want [feat-x]", got)
 	}
 	if len(skipped) != 0 {
-		t.Errorf("PullRequestEntries(feat-x*) skipped = %+v, want none", skipped)
+		t.Errorf("Finished(feat-x*) skipped = %+v, want none", skipped)
 	}
 	if !slices.Equal(lookedUp, []string{"feat-x"}) {
-		t.Errorf("PullRequestEntries(feat-x*) looked up %v, want only feat-x", lookedUp)
+		t.Errorf("Finished(feat-x*) looked up %v, want only feat-x", lookedUp)
 	}
 }
 
@@ -939,5 +944,163 @@ func TestDefaultBase(t *testing.T) {
 				t.Errorf("defaultBase() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// newBranch creates branch from main in the checkout at dir with one commit,
+// and returns to main.
+func newBranch(t *testing.T, dir, branch string) string {
+	t.Helper()
+	runGit(t, dir, "checkout", "-q", "-b", branch, "main")
+	commitFile(t, dir, branch+".txt")
+	runGit(t, dir, "checkout", "-q", "main")
+	return gitOutput(t, dir, "rev-parse", "refs/heads/"+branch)
+}
+
+func TestBranches(t *testing.T) {
+	m, _, clone := setupClonedRepo(t)
+	// The configured branch differs from origin/HEAD, so each exclusion is
+	// tested on its own.
+	m.Config.Repositories[0].Branch = "local-only"
+	repo := m.Config.Repositories[0]
+	repos := []config.Repository{repo}
+	runGit(t, clone, "remote", "set-head", "origin", "main")
+
+	xHead := newBranch(t, clone, "feat-x")
+	mergedHead := newBranch(t, clone, "feat-merged")
+	newBranch(t, clone, "local-only")
+	newBranch(t, clone, "feat-x-followup")
+	if _, err := m.Add("feat-x-followup", repos, AddOptions{}); err != nil {
+		t.Fatalf("Add() error = %v", err)
+	}
+	// main is now checked out nowhere, so only origin/HEAD keeps it.
+	newBranch(t, clone, "feat-wip")
+	runGit(t, clone, "checkout", "-q", "feat-wip")
+
+	tests := []struct {
+		pattern string
+		want    []Entry
+	}{
+		{pattern: "", want: []Entry{
+			{Repo: "api", Branch: "feat-merged", Head: mergedHead},
+			{Repo: "api", Branch: "feat-x", Head: xHead},
+		}},
+		{pattern: "feat-x*", want: []Entry{{Repo: "api", Branch: "feat-x", Head: xHead}}},
+	}
+	for _, tt := range tests {
+		got, err := m.Branches(repos, tt.pattern)
+		if err != nil {
+			t.Fatalf("Branches(%q) error = %v", tt.pattern, err)
+		}
+		if !slices.EqualFunc(got, tt.want, func(a, b Entry) bool { return a == b }) {
+			t.Errorf("Branches(%q) = %+v, want %+v", tt.pattern, got, tt.want)
+		}
+	}
+
+	if _, err := m.Branches(repos, "["); err == nil {
+		t.Error("Branches() with a malformed pattern: error = nil")
+	}
+}
+
+// Branches without a worktree are judged like worktrees.
+func TestFinished_Branches(t *testing.T) {
+	m, repo, clone := setupClonedRepo(t)
+	repos := []config.Repository{repo}
+
+	mergedTip := newBranch(t, clone, "feat-merged")
+	newBranch(t, clone, "feat-x")
+	closedTip := newBranch(t, clone, "feat-closed")
+	wipPRHead := newBranch(t, clone, "feat-wip")
+	runGit(t, clone, "checkout", "-q", "feat-wip")
+	commitFile(t, clone, "more.txt")
+	runGit(t, clone, "checkout", "-q", "main")
+	xHead := publishPullHead(t, m.Root, clone, "feat-x", 2)
+
+	runGit(t, clone, "merge", "-q", "--squash", "feat-merged")
+	runGit(t, clone, "commit", "-q", "-m", "feat-merged")
+	runGit(t, clone, "push", "-q", "origin", "main")
+	runGit(t, clone, "fetch", "-q", "origin")
+
+	m.FindPullRequest = func(_, branch string) (*github.PullRequest, error) {
+		switch branch {
+		case "feat-merged":
+			return &github.PullRequest{Number: 1, State: github.StateMerged, Head: mergedTip}, nil
+		case "feat-x":
+			return &github.PullRequest{Number: 2, State: github.StateMerged, Head: xHead}, nil
+		case "feat-closed":
+			return &github.PullRequest{Number: 3, State: github.StateClosed, Head: closedTip}, nil
+		case "feat-wip":
+			return &github.PullRequest{Number: 4, State: github.StateMerged, Head: wipPRHead}, nil
+		}
+		return nil, nil
+	}
+
+	entries, err := m.Branches(repos, "")
+	if err != nil {
+		t.Fatalf("Branches() error = %v", err)
+	}
+	finished, skipped, err := m.Finished(entries, FinishOptions{Merged: true, PRMerged: true, Closed: true})
+	if err != nil {
+		t.Fatalf("Finished() error = %v", err)
+	}
+	if len(skipped) != 0 {
+		t.Errorf("Finished() skipped = %+v, want none", skipped)
+	}
+	// feat-merged is both merged and pr-merged: listed once, with the first
+	// reason. feat-wip has a commit its pull request never had.
+	var got []string
+	for _, f := range finished {
+		got = append(got, f.Entry.Branch+" "+f.Reason)
+	}
+	want := []string{"feat-merged merged", "feat-x pr-merged", "feat-closed closed"}
+	if !slices.Equal(got, want) {
+		t.Errorf("Finished() = %q, want %q", got, want)
+	}
+}
+
+func TestDeleteBranches(t *testing.T) {
+	m, repo := setupRepo(t)
+	dir, err := m.RepoDir(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []string{"feat-merged", "feat-closed", "feat-wip"} {
+		runGit(t, dir, "branch", b)
+	}
+	entries, err := m.Branches([]config.Repository{repo}, "feat-*")
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("Branches() = %+v, %v; want three entries", entries, err)
+	}
+	// feat-wip moves after it was listed.
+	runGit(t, dir, "checkout", "-q", "feat-wip")
+	commitFile(t, dir, "later.txt")
+	runGit(t, dir, "checkout", "-q", "-")
+
+	preview := m.DeleteBranches(entries, true)
+	for _, o := range preview.Outcomes {
+		if o.Status != StatusPreview {
+			t.Errorf("dry run outcome = %+v, want a preview", o)
+		}
+		if !branchExists(t, dir, o.Branch) {
+			t.Errorf("dry run deleted branch %s", o.Branch)
+		}
+	}
+
+	result := m.DeleteBranches(entries, false)
+	status := map[string]string{}
+	for _, o := range result.Outcomes {
+		status[o.Branch] = o.Status
+	}
+	want := map[string]string{"feat-merged": StatusDeleted, "feat-closed": StatusDeleted, "feat-wip": StatusFailed}
+	for b, s := range want {
+		if status[b] != s {
+			t.Errorf("%s status = %q, want %q", b, status[b], s)
+		}
+		if exists := branchExists(t, dir, b); exists != (s == StatusFailed) {
+			t.Errorf("%s exists = %v after DeleteBranches", b, exists)
+		}
+	}
+	if changed, _, failed := result.Counts(); changed != 2 || failed != 1 {
+		t.Errorf("Counts() changed=%d failed=%d, want 2 and 1", changed, failed)
 	}
 }

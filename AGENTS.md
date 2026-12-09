@@ -99,8 +99,9 @@ All four must pass before merging.
 - `Manager.PathFor` is the only place the layout `<cfg.Worktrees>/<repo.Path>/<branch>` is derived.
 - `Manager.RepoDir` resolves symlink repos to their real location before git runs.
 - Paths are validated to stay inside the worktree directory; empty parents are removed on cleanup.
-- Pull request state reaches worktrees only through `Manager.AttachPullRequests`, which `list --pr` and `PullRequestEntries` (`prune --pr-merged` and `--closed`) share. It goes through `Manager.FindPullRequest` when set, so tests stub that (or `run` inside `internal/github`) and never run the real `gh`. `PullRequestEntries` counts a worktree as finished only when its tip is contained in the pull request's head; `git.ContainedInPullHead` decides that with git, fetching `refs/pull/<N>/head` when the head is missing locally.
-- `defaultBase` (the start point of `add --create`) and `MergedEntries` (`prune --merged`) resolve the same refs: `origin/<repo.Branch>`, else `origin/HEAD`. Change them together.
+- Whether a worktree or branch is finished (`--merged`, `--pr-merged`, `--closed`) is decided only in `Manager.Finished`, which `xr worktree prune` (on `Manager.List` entries) and `xr branch prune` (on `Manager.Branches` entries) share. `Manager.Branches` lists local branches no worktree has checked out, leaving out the configured branch and the branch `origin/HEAD` points to.
+- Pull request state reaches worktrees only through `Manager.AttachPullRequests`, which `list --pr` and `Manager.Finished` share. It goes through `Manager.FindPullRequest` when set, so tests stub that (or `run` inside `internal/github`) and never run the real `gh`. `Finished` counts an entry as finished by its pull request only when its tip is contained in the pull request's head; `git.ContainedInPullHead` decides that with git, fetching `refs/pull/<N>/head` when the head is missing locally.
+- `defaultBase` (the start point of `add --create`) and `Finished` (`--merged`) resolve the same refs: `origin/<repo.Branch>`, else `origin/HEAD`. Change them together.
 - `--worktree GLOB` on `exec`, `search` and `diff` is wired in `cmd/targets.go` (`resolveTargets`): it turns the matching `Manager.List` entries into a view of the config whose repositories are named `repo@branch` with an absolute `Path`, and hands that to `runner`, `search` and `diff` with an empty workspace directory. Those packages must not learn about worktrees (`internal/worktree` is not a shared package); add a selector there, not a second code path in the internals. Like `WithTags`, the view must never be saved.
 
 ### Config (repos.yaml)
@@ -140,7 +141,7 @@ Read the flags through `internal/interactive` (`ShouldPrompt` / `Yes`), not by i
 
 ### Exit status
 
-A command that prints per-repository results must exit non-zero when any repository failed, so callers can gate on the exit status without parsing output. Return `exitcode.Failed(cmd)` after printing the summary: it silences cobra's error and usage output and exits with status 1. Repositories missing from the workspace are skipped, not failed. This applies to `repo sync`, `exec`, `worktree add` / `remove` / `prune`, `search` and `diff pattern`; `repo list --json` reports a missing repository as `status: missing` and a broken one as `failed`, but lists always exit 0.
+A command that prints per-repository results must exit non-zero when any repository failed, so callers can gate on the exit status without parsing output. Return `exitcode.Failed(cmd)` after printing the summary: it silences cobra's error and usage output and exits with status 1. Repositories missing from the workspace are skipped, not failed. This applies to `repo sync`, `exec`, `worktree add` / `remove` / `prune`, `branch prune`, `search` and `diff pattern`; `repo list --json` reports a missing repository as `status: missing` and a broken one as `failed`, but lists always exit 0.
 
 ### JSON/report output conventions
 
