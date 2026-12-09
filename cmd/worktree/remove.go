@@ -80,7 +80,7 @@ Examples:
 			}
 		}
 
-		result, err := m.Remove(entries, removeForce, removeDryRun)
+		result, err := m.Remove(entries, wt.RemoveOptions{Force: removeForce, DryRun: removeDryRun})
 		if err != nil {
 			return err
 		}

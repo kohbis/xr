@@ -44,7 +44,7 @@ A source starting with `/` or `~` is a `symlink` when `type` is omitted; any oth
 | git diff / a file / commit messages | `xr diff` / `file` / `pattern` / `history` |
 | Worktrees | `xr worktree` |
 | Pull request of each worktree | `xr worktree list --pr` |
-| Clean up finished worktrees | `xr repo sync --update --prune`, then `xr worktree prune --merged --closed --dry-run`, then the same with `--yes` |
+| Clean up finished worktrees | `xr repo sync --update --prune`, then `xr worktree prune --merged --closed --delete-branch --dry-run`, then the same with `--yes` |
 | Absolute path of each repo | `xr exec -- sh -c 'echo "$XR_REPO_NAME $XR_REPO_PATH"'` |
 | Run / search / diff in a task's worktrees | `xr exec --worktree GLOB -- <command>` (also `search`, `diff`) |
 | Directory layout | `xr tree` |
@@ -59,7 +59,7 @@ A task is a branch name shared by the repositories it touches; xr stores nothing
 1. `xr repo sync --update` so origin is current, then `xr worktree add feat-x -r api -r web --create`. The branch starts from `origin/<branch>` of each repository's repos.yaml `branch`.
 2. Work and test in the task's worktrees: `xr exec --worktree 'feat-x*' -- go test ./...`, `xr search --worktree 'feat-x*' PATTERN`, `xr diff --worktree 'feat-x*'`.
 3. Open pull requests per repository (for example `xr exec --worktree 'feat-x*' -- gh pr create --fill`), then follow them with `xr worktree list -b 'feat-x*' --pr --json`.
-4. Once they are merged or closed: `xr repo sync --update --prune`, then `xr worktree prune --merged --closed -b 'feat-x*' --dry-run`. Check the listed worktrees, then run the same command with `--yes` in place of `--dry-run`.
+4. Once they are merged or closed: `xr repo sync --update --prune`, then `xr worktree prune --merged --closed -b 'feat-x*' --delete-branch --dry-run`. Check the listed worktrees, then run the same command with `--yes` in place of `--dry-run`.
 
 ## Running unattended
 
@@ -75,7 +75,7 @@ A task is a branch name shared by the repositories it touches; xr stores nothing
 
 **`xr search`** searches files git knows about (tracked, plus untracked that are not ignored) and skips binaries. A glob with no separator matches the file name at any depth (`*.go`); one with a separator matches the relative path (`cmd/*.go`). Results are the same whether or not `rg` is installed, and whatever `-j` is set to.
 
-**Worktrees** are the pair `(repository, branch)`. Nothing is stored in `repos.yaml`; group a task with a branch-name glob. `add` without `--repo` prompts. The model, layout, and branch resolution are on `xr worktree --help`. `add --create` without `--base` starts from `origin/<branch>`, so fetch first (`xr repo sync`) or the branch starts from a stale commit. After merges: `xr repo sync --update --prune`, then `xr worktree prune --merged --dry-run`, then the same with `--yes`. `--merged` removes worktrees whose branch landed in origin's default branch (merge, squash or rebase) and keeps any with commits that did not land. Add `--closed` to also remove worktrees whose pull request was closed without merging. Without `-b`, `prune` acts on every finished worktree, not only the task's. Pass the task's glob with `-b` to scope it. Run it with `--dry-run` first: `--yes` removes every listed worktree without asking. Removed worktrees are printed per repository, and in `--json` they are in `data.outcomes` with `repo`, `branch`, `path` and `status`. `prune` keeps the local branch.
+**Worktrees** are the pair `(repository, branch)`. Nothing is stored in `repos.yaml`; group a task with a branch-name glob. `add` without `--repo` prompts. The model, layout, and branch resolution are on `xr worktree --help`. `add --create` without `--base` starts from `origin/<branch>`, so fetch first (`xr repo sync`) or the branch starts from a stale commit. After merges: `xr repo sync --update --prune`, then `xr worktree prune --merged --dry-run`, then the same with `--yes`. `--merged` removes worktrees whose branch landed in origin's default branch (merge, squash or rebase) and keeps any with commits that did not land. Add `--closed` to also remove worktrees whose pull request was closed without merging. Without `-b`, `prune` acts on every finished worktree, not only the task's. Pass the task's glob with `-b` to scope it. Run it with `--dry-run` first: `--yes` removes every listed worktree without asking. Removed worktrees are printed per repository, and in `--json` they are in `data.outcomes` with `repo`, `branch`, `path` and `status`. `prune` keeps the local branch unless `--delete-branch` is given. With it, `branch_deleted` is true for each deleted branch. A branch with commits made after the check is kept, and that worktree is reported as failed.
 
 `exec`, `search` and `diff` (every mode) take `--worktree GLOB` to run on the worktrees of the selected repositories whose branch matches, instead of the workspace checkouts: `xr exec --worktree 'feat-x*' -- go test ./...`. Each worktree is reported as `repo@branch` (also `XR_REPO_NAME` in `exec`); `-r` / `-t` still choose the repositories. A glob that matches nothing runs nothing and exits 0.
 

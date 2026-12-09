@@ -20,7 +20,11 @@ func printOutcomes(result *wt.Result) {
 			}
 			p.OK(displayPath(o.Path))
 		case wt.StatusRemoved:
-			p.OK("removed " + displayPath(o.Path))
+			msg := "removed " + displayPath(o.Path)
+			if o.BranchDeleted {
+				msg += ", deleted branch " + o.Branch
+			}
+			p.OK(msg)
 		case wt.StatusPruned:
 			msg := "pruned stale worktree entries"
 			if o.Detail != "" {

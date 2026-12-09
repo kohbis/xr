@@ -255,6 +255,8 @@ type Outcome struct {
 	Path   string `json:"path,omitempty"`
 	Status string `json:"status"` // created, removed, pruned, skipped, preview, failed
 	Detail string `json:"detail,omitempty"`
+	// BranchDeleted reports that a removal also deleted the local branch.
+	BranchDeleted bool `json:"branch_deleted,omitempty"`
 }
 
 const (
@@ -411,20 +413,31 @@ func (m *Manager) resolveBranchSource(dir string, repo config.Repository, branch
 		fmt.Sprintf("create branch from %s", base), nil
 }
 
-// Remove deletes the given worktrees. Unless force is set, git refuses to
+// RemoveOptions configures Remove.
+type RemoveOptions struct {
+	// Force removes a worktree even with uncommitted changes, discarding them.
+	Force  bool
+	DryRun bool
+	// DeleteBranch also deletes the local branch of each removed worktree, as
+	// long as its tip is still the Head that List reported.
+	DeleteBranch bool
+}
+
+// Remove deletes the given worktrees. Unless opts.Force is set, git refuses to
 // remove a worktree with uncommitted changes.
-func (m *Manager) Remove(entries []Entry, force, dryRun bool) (*Result, error) {
+func (m *Manager) Remove(entries []Entry, opts RemoveOptions) (*Result, error) {
 	dirByRepo := m.repoDirs(m.Config.Repositories)
 
 	result := &Result{}
 	for _, entry := range entries {
-		result.Outcomes = append(result.Outcomes, m.removeOne(entry, dirByRepo, force, dryRun))
+		result.Outcomes = append(result.Outcomes, m.removeOne(entry, dirByRepo, opts))
 	}
 	return result, nil
 }
 
-func (m *Manager) removeOne(entry Entry, dirByRepo map[string]string, force, dryRun bool) Outcome {
+func (m *Manager) removeOne(entry Entry, dirByRepo map[string]string, opts RemoveOptions) Outcome {
 	outcome := Outcome{Repo: entry.Repo, Branch: entry.Branch, Path: entry.Path}
+	deleteBranch := opts.DeleteBranch && entry.Branch != ""
 
 	dir, ok := dirByRepo[entry.Repo]
 	if !ok {
@@ -433,17 +446,29 @@ func (m *Manager) removeOne(entry Entry, dirByRepo map[string]string, force, dry
 		return outcome
 	}
 
-	if dryRun {
+	if opts.DryRun {
 		outcome.Status = StatusPreview
+		if deleteBranch {
+			outcome.Detail = "would also delete branch " + entry.Branch
+		}
 		return outcome
 	}
 
-	if err := git.WorktreeRemove(dir, entry.Path, force); err != nil {
+	if err := git.WorktreeRemove(dir, entry.Path, opts.Force); err != nil {
 		outcome.Status = StatusFailed
 		outcome.Detail = err.Error()
 		return outcome
 	}
 	removeEmptyDirs(m.WorktreesDir(), filepath.Dir(entry.Path))
+
+	if deleteBranch {
+		if err := git.DeleteBranch(dir, entry.Branch, entry.Head); err != nil {
+			outcome.Status = StatusFailed
+			outcome.Detail = fmt.Sprintf("worktree removed, but branch %s was not deleted: %v", entry.Branch, err)
+			return outcome
+		}
+		outcome.BranchDeleted = true
+	}
 
 	outcome.Status = StatusRemoved
 	return outcome

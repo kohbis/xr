@@ -1,6 +1,9 @@
 package git
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseWorktreePorcelain(t *testing.T) {
 	out := `worktree /ws/repos/api
@@ -57,5 +60,39 @@ bare`
 func TestParseWorktreePorcelain_Empty(t *testing.T) {
 	if got := parseWorktreePorcelain(""); len(got) != 0 {
 		t.Errorf("len = %d, want 0", len(got))
+	}
+}
+
+func TestDeleteBranch(t *testing.T) {
+	dir := setupMergeRepo(t)
+	commitOn(t, dir, "feat-merged", true, "a.txt")
+	runGit(t, dir, "config", "branch.feat-merged.remote", "origin")
+	runGit(t, dir, "checkout", "-q", "main")
+	head := strings.TrimSpace(runGit(t, dir, "rev-parse", "refs/heads/feat-merged"))
+
+	// feat-merged is not an ancestor of main, as after a squash merge.
+	if err := DeleteBranch(dir, "feat-merged", head); err != nil {
+		t.Fatalf("DeleteBranch() = %v, want nil", err)
+	}
+	if ok, err := RefExists(dir, "refs/heads/feat-merged"); err != nil || ok {
+		t.Errorf("branch still exists after DeleteBranch (exists=%v, err=%v)", ok, err)
+	}
+	if out := runGit(t, dir, "config", "--list"); strings.Contains(out, "branch.feat-merged.") {
+		t.Errorf("branch config left behind:\n%s", out)
+	}
+}
+
+func TestDeleteBranch_MovedIsKept(t *testing.T) {
+	dir := setupMergeRepo(t)
+	commitOn(t, dir, "feat-merged", true, "a.txt")
+	head := strings.TrimSpace(runGit(t, dir, "rev-parse", "refs/heads/feat-merged"))
+	commitOn(t, dir, "feat-merged", false, "later.txt")
+	runGit(t, dir, "checkout", "-q", "main")
+
+	if err := DeleteBranch(dir, "feat-merged", head); err == nil {
+		t.Fatal("DeleteBranch() on a branch that moved = nil, want error")
+	}
+	if ok, err := RefExists(dir, "refs/heads/feat-merged"); err != nil || !ok {
+		t.Errorf("branch that moved was deleted (exists=%v, err=%v)", ok, err)
 	}
 }

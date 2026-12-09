@@ -9,13 +9,14 @@ import (
 )
 
 var (
-	pruneRepos  []string
-	pruneTags   []string
-	pruneBranch string
-	pruneMerged bool
-	pruneClosed bool
-	pruneDryRun bool
-	pruneJSON   bool
+	pruneRepos        []string
+	pruneTags         []string
+	pruneBranch       string
+	pruneMerged       bool
+	pruneClosed       bool
+	pruneDryRun       bool
+	pruneJSON         bool
+	pruneDeleteBranch bool
 )
 
 var pruneCmd = &cobra.Command{
@@ -39,24 +40,29 @@ the pull request was closed is kept. This reads GitHub through the gh CLI, so
 it needs gh installed and logged in, and fails when XR_NO_GH is set; a
 repository whose origin is not on GitHub is skipped.
 
-Removal requires confirmation or --yes, stops at worktrees with uncommitted
-changes, and keeps the local branch.
+Removal requires confirmation or --yes and stops at worktrees with uncommitted
+changes. The local branch is kept unless --delete-branch is given; even then, a
+branch with commits made after the check is kept.
 
 With -b, --merged and --closed consider only worktrees whose branch matches the
 glob, so cleaning up one task leaves the finished worktrees of other tasks in
-place. -b needs --merged or --closed.
+place. -b and --delete-branch need --merged or --closed.
 
 Examples:
   xr worktree prune
   xr repo sync --update --prune && xr worktree prune --merged
   xr worktree prune --merged --closed --dry-run
-  xr worktree prune --merged --closed -b 'feat-x*' --yes`,
+  xr worktree prune --merged --closed -b 'feat-x*' --yes
+  xr worktree prune --merged --closed --delete-branch --yes`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		// Plain 'git worktree prune' is per repository, so -b alone would
 		// silently scope nothing.
 		if pruneBranch != "" && !pruneMerged && !pruneClosed {
 			return fmt.Errorf("--branch needs --merged or --closed")
+		}
+		if pruneDeleteBranch && !pruneMerged && !pruneClosed {
+			return fmt.Errorf("--delete-branch needs --merged or --closed")
 		}
 		m, err := newManager(cmd)
 		if err != nil {
@@ -81,7 +87,11 @@ Examples:
 			}
 			if len(candidates) > 0 {
 				if !pruneJSON {
-					fmt.Printf("The following worktree(s) are finished:\n")
+					if pruneDeleteBranch {
+						fmt.Printf("The following worktree(s) are finished; their local branches will be deleted too:\n")
+					} else {
+						fmt.Printf("The following worktree(s) are finished:\n")
+					}
 					for _, c := range candidates {
 						fmt.Printf("  - %-20s %-24s %-8s %s\n", c.entry.Repo, c.entry.Branch, c.reason, displayPath(c.entry.Path))
 					}
@@ -103,7 +113,7 @@ Examples:
 				for _, c := range candidates {
 					entries = append(entries, c.entry)
 				}
-				result, err := m.Remove(entries, false, pruneDryRun)
+				result, err := m.Remove(entries, wt.RemoveOptions{DryRun: pruneDryRun, DeleteBranch: pruneDeleteBranch})
 				if err != nil {
 					return err
 				}
@@ -174,6 +184,7 @@ func init() {
 	pruneCmd.Flags().StringVarP(&pruneBranch, "branch", "b", "", "filter --merged and --closed by branch glob pattern (e.g. 'feat-x*')")
 	pruneCmd.Flags().BoolVar(&pruneMerged, "merged", false, "also remove worktrees whose branch is merged into origin's default branch")
 	pruneCmd.Flags().BoolVar(&pruneClosed, "closed", false, "also remove worktrees whose pull request was closed without merging (uses gh)")
+	pruneCmd.Flags().BoolVar(&pruneDeleteBranch, "delete-branch", false, "also delete the local branch of each removed worktree")
 	pruneCmd.Flags().BoolVar(&pruneDryRun, "dry-run", false, "preview only, remove nothing")
 	pruneCmd.Flags().BoolVar(&pruneJSON, "json", false, "output in JSON format")
 }
