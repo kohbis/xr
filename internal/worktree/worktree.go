@@ -173,6 +173,74 @@ func (m *Manager) List(repos []config.Repository, branchPattern string) ([]Entry
 	return entries, nil
 }
 
+// Branches returns the local branches of the given repositories that no
+// worktree has checked out, as entries with an empty Path. A branch checked out
+// in any worktree (the main checkout included), the branch configured in
+// repos.yaml, and the branch origin/HEAD points to are left out, so what
+// remains is safe to delete once judged finished. When branchPattern is
+// non-empty it filters branches by glob, as in List.
+func (m *Manager) Branches(repos []config.Repository, branchPattern string) ([]Entry, error) {
+	if err := validatePattern(branchPattern); err != nil {
+		return nil, err
+	}
+
+	var entries []Entry
+	for _, repo := range repos {
+		dir, err := m.RepoDir(repo)
+		if err != nil {
+			continue
+		}
+		keep, err := keptBranches(dir, repo)
+		if err != nil {
+			return nil, fmt.Errorf("listing branches of %s: %w", repo.Name, err)
+		}
+		branches, err := git.LocalBranches(dir)
+		if err != nil {
+			return nil, fmt.Errorf("listing branches of %s: %w", repo.Name, err)
+		}
+		for _, b := range branches {
+			if keep[b.Name] {
+				continue
+			}
+			ok, err := matchBranch(branchPattern, b.Name)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				entries = append(entries, Entry{Repo: repo.Name, Branch: b.Name, Head: b.Head})
+			}
+		}
+	}
+	return entries, nil
+}
+
+// keptBranches returns the branches of the repository at dir that Branches
+// never offers: those checked out in a worktree, the configured branch, and
+// the branch origin/HEAD points to.
+func keptBranches(dir string, repo config.Repository) (map[string]bool, error) {
+	worktrees, err := git.Worktrees(dir)
+	if err != nil {
+		return nil, err
+	}
+	keep := map[string]bool{}
+	for _, wt := range worktrees {
+		if wt.Branch != "" {
+			keep[wt.Branch] = true
+		}
+	}
+	if repo.Branch != "" {
+		keep[repo.Branch] = true
+	}
+	originHead, err := git.RemoteDefaultRef(dir, "")
+	if err != nil {
+		return nil, fmt.Errorf("resolving origin/HEAD: %w", err)
+	}
+	if originHead != "" {
+		keep[strings.TrimPrefix(originHead, "refs/remotes/origin/")] = true
+	}
+	return keep, nil
+}
+
 func worktreeStatus(wt git.Worktree) string {
 	if wt.Prunable {
 		return "!"
@@ -253,7 +321,7 @@ type Outcome struct {
 	Repo   string `json:"repo"`
 	Branch string `json:"branch,omitempty"`
 	Path   string `json:"path,omitempty"`
-	Status string `json:"status"` // created, removed, pruned, skipped, preview, failed
+	Status string `json:"status"` // created, removed, pruned, deleted, skipped, preview, failed
 	Detail string `json:"detail,omitempty"`
 	// BranchDeleted reports that a removal also deleted the local branch.
 	BranchDeleted bool `json:"branch_deleted,omitempty"`
@@ -263,6 +331,7 @@ const (
 	StatusCreated = "created"
 	StatusRemoved = "removed"
 	StatusPruned  = "pruned"
+	StatusDeleted = "deleted"
 	StatusSkipped = "skipped"
 	StatusPreview = "preview"
 	StatusFailed  = "failed"
@@ -278,7 +347,7 @@ type Result struct {
 func (r *Result) Counts() (changed, skipped, failed int) {
 	for _, o := range r.Outcomes {
 		switch o.Status {
-		case StatusCreated, StatusRemoved, StatusPruned:
+		case StatusCreated, StatusRemoved, StatusPruned, StatusDeleted:
 			changed++
 		case StatusFailed:
 			failed++
@@ -472,6 +541,36 @@ func (m *Manager) removeOne(entry Entry, dirByRepo map[string]string, opts Remov
 
 	outcome.Status = StatusRemoved
 	return outcome
+}
+
+// DeleteBranches deletes the local branches of the given entries, each only
+// while its tip is still the Head that Branches reported: a branch that moved
+// holds commits nobody judged, so it is kept and reported failed.
+func (m *Manager) DeleteBranches(entries []Entry, dryRun bool) *Result {
+	dirByRepo := m.repoDirs(m.Config.Repositories)
+
+	result := &Result{}
+	for _, entry := range entries {
+		outcome := Outcome{Repo: entry.Repo, Branch: entry.Branch}
+		dir, ok := dirByRepo[entry.Repo]
+		switch {
+		case !ok:
+			outcome.Status = StatusFailed
+			outcome.Detail = "repository not available in workspace"
+		case dryRun:
+			outcome.Status = StatusPreview
+			outcome.Detail = "would delete branch " + entry.Branch
+		default:
+			if err := git.DeleteBranch(dir, entry.Branch, entry.Head); err != nil {
+				outcome.Status = StatusFailed
+				outcome.Detail = err.Error()
+			} else {
+				outcome.Status = StatusDeleted
+			}
+		}
+		result.Outcomes = append(result.Outcomes, outcome)
+	}
+	return result
 }
 
 // Prune drops administrative entries for worktrees whose directory has been

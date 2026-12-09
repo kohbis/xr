@@ -90,6 +90,31 @@ func DeleteBranch(repoPath, branch, expectedHead string) error {
 	return RunQuiet(repoPath, "branch", "-D", branch)
 }
 
+// Branch is a local branch and the commit it points to.
+type Branch struct {
+	Name string
+	Head string
+}
+
+// LocalBranches lists the local branches of the repository at repoPath.
+func LocalBranches(repoPath string) ([]Branch, error) {
+	// Full ref names, since refname:short turns ambiguous names into
+	// heads/<name>; NUL cannot appear in a ref name.
+	out, err := RunOutput(repoPath, "for-each-ref", "--format=%(objectname)%00%(refname)", "refs/heads")
+	if err != nil {
+		return nil, fmt.Errorf("listing branches: %w", err)
+	}
+	var branches []Branch
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		head, ref, ok := strings.Cut(line, "\x00")
+		if !ok {
+			continue
+		}
+		branches = append(branches, Branch{Name: strings.TrimPrefix(ref, "refs/heads/"), Head: head})
+	}
+	return branches, nil
+}
+
 // WorktreePrune drops administrative entries for worktrees whose directory is
 // gone, and returns git's verbose report of what was (or, with dryRun, would be)
 // removed. An empty report means there was nothing to prune.
