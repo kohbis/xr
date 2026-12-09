@@ -34,6 +34,11 @@ squashed with further edits made while merging, is not recognized and is kept;
 remove it with 'xr worktree remove'. This check reflects the last fetch, so run
 'xr repo sync --update --prune' first.
 
+git cannot tell a long-lived branch from a finished one. A worktree of a
+branch such as develop that was merged into the default branch with a merge
+commit counts as merged and is removed. To consider only task branches, pass
+-b, for example -b 'feat/*'.
+
 With --pr-merged, worktrees whose branch's latest pull request on GitHub was
 merged are removed as well. It catches what --merged cannot: a squash-merged
 pull request whose head is ahead of the local branch (review commits pushed

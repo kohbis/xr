@@ -41,6 +41,12 @@ to, and a branch with commits that are not in the default branch or the pull
 request's head. A branch that moves after the check is kept and reported
 failed.
 
+git cannot tell a long-lived branch from a finished one. A branch such as
+develop that was merged into the default branch with a merge commit counts as
+merged and is deleted. All of its commits are in the default branch, and
+origin keeps its own copy. To consider only task branches, pass -b, for
+example -b 'feat/*'.
+
 --merged reflects the last fetch, so run 'xr repo sync --update --prune'
 first. --pr-merged and --closed read GitHub through the gh CLI, so they need
 gh installed and logged in, and fail when XR_NO_GH is set; a repository whose
