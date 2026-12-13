@@ -72,12 +72,12 @@ Examples:
 			return err
 		}
 		cfg = cfg.WithTags(execTags)
-		cfg, wsDir, repoFilter, err := resolveTargets(cfg, execRepo, execWorktree)
+		cfg, wsDir, repoFilter, err := resolveTargets(cmd.Context(), cfg, execRepo, execWorktree)
 		if err != nil {
 			return err
 		}
 
-		result, err := runner.Run(cfg, wsDir, args, runner.Options{
+		result, err := runner.Run(cmd.Context(), cfg, wsDir, args, runner.Options{
 			RepoFilter: repoFilter,
 			Jobs:       execJobs,
 			Quiet:      execJSON,

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"strings"
 	"testing"
 )
@@ -16,17 +17,20 @@ func TestJobsFlagRejectedBelowOne(t *testing.T) {
 		{
 			name: "exec",
 			set:  func(n int) { execJobs = n },
-			run:  func() error { return execCmd.RunE(execCmd, []string{"true"}) },
+			run:  func() error { execCmd.SetContext(context.Background()); return execCmd.RunE(execCmd, []string{"true"}) },
 		},
 		{
 			name: "search",
 			set:  func(n int) { searchJobs = n },
-			run:  func() error { return searchCmd.RunE(searchCmd, []string{"pattern"}) },
+			run: func() error {
+				searchCmd.SetContext(context.Background())
+				return searchCmd.RunE(searchCmd, []string{"pattern"})
+			},
 		},
 		{
 			name: "diff",
 			set:  func(n int) { diffJobs = n },
-			run:  func() error { _, _, _, err := loadDiffWorkspace(); return err },
+			run:  func() error { _, _, _, err := loadDiffWorkspace(t.Context()); return err },
 		},
 	}
 

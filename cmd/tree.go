@@ -45,7 +45,7 @@ var treeCmd = &cobra.Command{
 				continue
 			}
 
-			info, err := structure.AnalyzeRepo(repo.Name, repoPath, treeDepth)
+			info, err := structure.AnalyzeRepo(cmd.Context(), repo.Name, repoPath, treeDepth)
 			if err != nil {
 				output.PrintWarning(fmt.Sprintf("analyzing %s: %v", repo.Name, err))
 				continue

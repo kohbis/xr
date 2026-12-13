@@ -7,6 +7,7 @@ package runner
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -80,7 +81,7 @@ type Result struct {
 }
 
 // Run executes args in each configured repository under wsDir.
-func Run(cfg *config.Config, wsDir string, args []string, opts Options) (*Result, error) {
+func Run(ctx context.Context, cfg *config.Config, wsDir string, args []string, opts Options) (*Result, error) {
 	if len(args) == 0 {
 		return nil, errors.New("no command given")
 	}
@@ -95,7 +96,7 @@ func Run(cfg *config.Config, wsDir string, args []string, opts Options) (*Result
 				runs[i] = cancelledRun(targets[i], opts, out)
 				return
 			}
-			runs[i] = runRepo(targets[i], wsDir, args, opts, out, errW)
+			runs[i] = runRepo(ctx, targets[i], wsDir, args, opts, out, errW)
 			if opts.FailFast && runs[i].Failed() {
 				stop.Store(true)
 			}
@@ -130,7 +131,7 @@ func cancelledRun(repo config.Repository, opts Options, stdout io.Writer) RepoRu
 
 // runRepo runs the command in one repository, writing human-readable progress
 // and the command's own output to stdout and stderr.
-func runRepo(repo config.Repository, wsDir string, args []string, opts Options, stdout, stderr io.Writer) RepoRun {
+func runRepo(ctx context.Context, repo config.Repository, wsDir string, args []string, opts Options, stdout, stderr io.Writer) RepoRun {
 	dir := filepath.Join(wsDir, repo.Path)
 	run := RepoRun{Name: repo.Name, Path: repo.Path}
 

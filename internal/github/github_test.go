@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
@@ -12,7 +13,7 @@ func stubGH(t *testing.T, fn func(args ...string) ([]byte, error)) {
 	t.Helper()
 	original := run
 	t.Cleanup(func() { run = original })
-	run = fn
+	run = func(_ context.Context, args ...string) ([]byte, error) { return fn(args...) }
 }
 
 func TestParseRemote(t *testing.T) {
@@ -49,18 +50,18 @@ func TestIsGitHubHost(t *testing.T) {
 	})
 	t.Cleanup(func() { hostCache = map[string]bool{} })
 
-	if !isGitHubHost("github.com") {
+	if !isGitHubHost(t.Context(), "github.com") {
 		t.Error("github.com must be a GitHub host")
 	}
 	if calls != 0 {
 		t.Errorf("github.com asked gh %d time(s), want 0", calls)
 	}
 	for range 2 { // the second call must come from the cache
-		if !isGitHubHost("ghe.example.com") {
+		if !isGitHubHost(t.Context(), "ghe.example.com") {
 			t.Error("a host gh has credentials for must be a GitHub host")
 		}
 	}
-	if isGitHubHost("gitlab.com") {
+	if isGitHubHost(t.Context(), "gitlab.com") {
 		t.Error("a host gh has no credentials for must not be a GitHub host")
 	}
 	if calls != 2 {
@@ -81,7 +82,7 @@ func TestLatestPullRequest(t *testing.T) {
 		]`), nil
 	})
 
-	pr, err := LatestPullRequest(Repo{"github.com", "o", "r"}, "feat-x")
+	pr, err := LatestPullRequest(t.Context(), Repo{"github.com", "o", "r"}, "feat-x")
 	if err != nil {
 		t.Fatalf("LatestPullRequest() error = %v", err)
 	}
@@ -99,7 +100,7 @@ func TestLatestPullRequest(t *testing.T) {
 
 func TestLatestPullRequest_None(t *testing.T) {
 	stubGH(t, func(args ...string) ([]byte, error) { return []byte("[]"), nil })
-	pr, err := LatestPullRequest(Repo{"github.com", "o", "r"}, "feat-x")
+	pr, err := LatestPullRequest(t.Context(), Repo{"github.com", "o", "r"}, "feat-x")
 	if err != nil || pr != nil {
 		t.Errorf("LatestPullRequest() = %+v, %v; want nil, nil", pr, err)
 	}
@@ -156,7 +157,7 @@ func TestAvailable_Disabled(t *testing.T) {
 
 func TestRunGH_Disabled(t *testing.T) {
 	t.Setenv(DisableEnv, "1")
-	if _, err := runGH("--version"); !errors.Is(err, ErrDisabled) {
+	if _, err := runGH(t.Context(), "--version"); !errors.Is(err, ErrDisabled) {
 		t.Errorf("runGH() while disabled = %v, want ErrDisabled", err)
 	}
 }

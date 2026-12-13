@@ -35,7 +35,7 @@ func workspace(t *testing.T, names []string, missing ...string) (*config.Config,
 
 func TestRun_NoCommand(t *testing.T) {
 	cfg, wsDir := workspace(t, []string{"a"})
-	if _, err := Run(cfg, wsDir, nil, Options{Quiet: true}); err == nil {
+	if _, err := Run(t.Context(), cfg, wsDir, nil, Options{Quiet: true}); err == nil {
 		t.Fatal("expected an error when no command is given")
 	}
 }
@@ -43,7 +43,7 @@ func TestRun_NoCommand(t *testing.T) {
 func TestRun_CapturesPerRepoOutput(t *testing.T) {
 	cfg, wsDir := workspace(t, []string{"a", "b"})
 
-	result, err := Run(cfg, wsDir, []string{"sh", "-c", `printf "%s" "$XR_REPO_NAME"`}, Options{Quiet: true})
+	result, err := Run(t.Context(), cfg, wsDir, []string{"sh", "-c", `printf "%s" "$XR_REPO_NAME"`}, Options{Quiet: true})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -60,7 +60,7 @@ func TestRun_CapturesPerRepoOutput(t *testing.T) {
 func TestRun_ExitStatusAndStderr(t *testing.T) {
 	cfg, wsDir := workspace(t, []string{"a"})
 
-	result, err := Run(cfg, wsDir, []string{"sh", "-c", "echo boom >&2; exit 3"}, Options{Quiet: true})
+	result, err := Run(t.Context(), cfg, wsDir, []string{"sh", "-c", "echo boom >&2; exit 3"}, Options{Quiet: true})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -82,7 +82,7 @@ func TestRun_ExitStatusAndStderr(t *testing.T) {
 func TestRun_MissingRepoIsSkippedNotFailed(t *testing.T) {
 	cfg, wsDir := workspace(t, []string{"a", "gone"}, "gone")
 
-	result, err := Run(cfg, wsDir, []string{"true"}, Options{Quiet: true})
+	result, err := Run(t.Context(), cfg, wsDir, []string{"true"}, Options{Quiet: true})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -100,7 +100,7 @@ func TestRun_MissingRepoIsSkippedNotFailed(t *testing.T) {
 func TestRun_UnstartableCommand(t *testing.T) {
 	cfg, wsDir := workspace(t, []string{"a"})
 
-	result, err := Run(cfg, wsDir, []string{"xr-no-such-binary"}, Options{Quiet: true})
+	result, err := Run(t.Context(), cfg, wsDir, []string{"xr-no-such-binary"}, Options{Quiet: true})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -116,7 +116,7 @@ func TestRun_UnstartableCommand(t *testing.T) {
 func TestRun_RepoFilter(t *testing.T) {
 	cfg, wsDir := workspace(t, []string{"a", "b", "c"})
 
-	result, err := Run(cfg, wsDir, []string{"true"}, Options{Quiet: true, RepoFilter: []string{"a", "c"}})
+	result, err := Run(t.Context(), cfg, wsDir, []string{"true"}, Options{Quiet: true, RepoFilter: []string{"a", "c"}})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -146,7 +146,7 @@ func TestRun_ConcurrentOutputMatchesSequential(t *testing.T) {
 		var result *Result
 		out := captureStdout(t, func() {
 			var err error
-			result, err = Run(cfg, wsDir, args, Options{Jobs: jobs})
+			result, err = Run(t.Context(), cfg, wsDir, args, Options{Jobs: jobs})
 			if err != nil {
 				t.Errorf("Run() error = %v", err)
 			}
@@ -239,7 +239,7 @@ func TestRun_FailFast(t *testing.T) {
 			var out string
 			run := func() {
 				var err error
-				result, err = Run(cfg, wsDir, []string{"sh", "-c", script}, opts)
+				result, err = Run(t.Context(), cfg, wsDir, []string{"sh", "-c", script}, opts)
 				if err != nil {
 					t.Fatalf("Run() error = %v", err)
 				}

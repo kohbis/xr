@@ -42,7 +42,7 @@ Examples:
   xr doctor --json`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		report := doctor.Run(config.CommandPath(cmd))
+		report := doctor.Run(cmd.Context(), config.CommandPath(cmd))
 
 		if doctorJSON {
 			result := output.CommandResult{

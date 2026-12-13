@@ -2,6 +2,7 @@ package search
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -46,7 +47,7 @@ type Match struct {
 	IsContext bool
 }
 
-func Search(cfg *config.Config, wsDir string, opts Options) ([]Match, error) {
+func Search(ctx context.Context, cfg *config.Config, wsDir string, opts Options) ([]Match, error) {
 	type target struct {
 		name string
 		path string
@@ -68,7 +69,7 @@ func Search(cfg *config.Config, wsDir string, opts Options) ([]Match, error) {
 	}
 	results := parallel.Results(len(targets), opts.Jobs, func(i int) result {
 		start := time.Now()
-		repoMatches, err := searchRepoFunc(targets[i].name, targets[i].path, opts)
+		repoMatches, err := searchRepoFunc(ctx, targets[i].name, targets[i].path, opts)
 		return result{matches: repoMatches, err: err, took: time.Since(start)}
 	})
 
@@ -96,8 +97,8 @@ var searchRepoFunc = searchRepo
 // searchRepo searches one repository with whichever engine is available. Both
 // engines are given the same file list, so the results do not depend on
 // ripgrep being installed.
-func searchRepo(repoName, repoPath string, opts Options) ([]Match, error) {
-	files, err := listFiles(repoPath, opts.Glob)
+func searchRepo(ctx context.Context, repoName, repoPath string, opts Options) ([]Match, error) {
+	files, err := listFiles(ctx, repoPath, opts.Glob)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +107,7 @@ func searchRepo(repoName, repoPath string, opts Options) ([]Match, error) {
 	}
 	var matches []Match
 	if isRipgrepAvailable() {
-		matches, err = searchWithRipgrep(repoName, repoPath, files, opts)
+		matches, err = searchWithRipgrep(ctx, repoName, repoPath, files, opts)
 	} else {
 		matches, err = searchBuiltin(repoName, repoPath, files, opts)
 	}
@@ -146,7 +147,7 @@ const (
 // files is searched in several batches rather than failing to start.
 const ripgrepArgvBudget = 64 << 10
 
-func searchWithRipgrep(repoName, repoPath string, files []string, opts Options) ([]Match, error) {
+func searchWithRipgrep(ctx context.Context, repoName, repoPath string, files []string, opts Options) ([]Match, error) {
 	base := []string{
 		"--line-number",
 		"--with-filename",

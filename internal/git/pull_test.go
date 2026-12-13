@@ -52,7 +52,7 @@ func TestContainedInPullHead(t *testing.T) {
 		{name: "commit not in head", commit: moved, number: 1, head: ahead, want: false},
 	}
 	for _, tt := range tests {
-		got, err := ContainedInPullHead(dir, tt.commit, tt.number, tt.head)
+		got, err := ContainedInPullHead(t.Context(), dir, tt.commit, tt.number, tt.head)
 		if err != nil {
 			t.Fatalf("%s: ContainedInPullHead() error = %v", tt.name, err)
 		}
@@ -76,7 +76,7 @@ func TestContainedInPullHead_Unfetchable(t *testing.T) {
 	dir := setupTrackedRepo(t)
 	tip := strings.TrimSpace(runGit(t, dir, "rev-parse", "HEAD"))
 
-	_, err := ContainedInPullHead(dir, tip, 99, strings.Repeat("f", 40))
+	_, err := ContainedInPullHead(t.Context(), dir, tip, 99, strings.Repeat("f", 40))
 	if err == nil || !strings.Contains(err.Error(), "refs/pull/99/head") {
 		t.Errorf("ContainedInPullHead() with no such pull request: error = %v, want a fetch error naming refs/pull/99/head", err)
 	}

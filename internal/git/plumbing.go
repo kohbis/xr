@@ -1,21 +1,22 @@
 package git
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strings"
 )
 
-func gitHasStash(repoPath string) (bool, error) {
-	return RefExists(repoPath, "refs/stash")
+func gitHasStash(ctx context.Context, repoPath string) (bool, error) {
+	return RefExists(ctx, repoPath, "refs/stash")
 }
 
-func gitHasHead(repoPath string) (bool, error) {
-	return RefExists(repoPath, "HEAD")
+func gitHasHead(ctx context.Context, repoPath string) (bool, error) {
+	return RefExists(ctx, repoPath, "HEAD")
 }
 
-func gitCurrentBranch(repoPath string) (string, error) {
-	out, err := RunOutput(repoPath, "branch", "--show-current")
+func gitCurrentBranch(ctx context.Context, repoPath string) (string, error) {
+	out, err := RunOutput(ctx, repoPath, "branch", "--show-current")
 	if err != nil {
 		return "", err
 	}
@@ -26,19 +27,15 @@ func gitCurrentBranch(repoPath string) (string, error) {
 	return branch, nil
 }
 
-func gitUpstreamMark(repoPath string) (string, error) {
-	upstreamCmd := exec.Command("git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
-	upstreamCmd.Dir = repoPath
-	if err := upstreamCmd.Run(); err != nil {
+func gitUpstreamMark(ctx context.Context, repoPath string) (string, error) {
+	if err := Run(ctx, repoPath, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 128 {
 			return "", nil
 		}
 		return "", err
 	}
 
-	aheadBehindCmd := exec.Command("git", "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
-	aheadBehindCmd.Dir = repoPath
-	out, err := aheadBehindCmd.Output()
+	out, err := RunOutput(ctx, repoPath, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
 	if err != nil {
 		return "", err
 	}
@@ -60,8 +57,8 @@ func gitUpstreamMark(repoPath string) (string, error) {
 	}
 }
 
-func isGitWorktree(repoPath string) (bool, error) {
-	out, err := RunOutput(repoPath, "rev-parse", "--is-inside-work-tree")
+func isGitWorktree(ctx context.Context, repoPath string) (bool, error) {
+	out, err := RunOutput(ctx, repoPath, "rev-parse", "--is-inside-work-tree")
 	if err != nil {
 		return false, err
 	}

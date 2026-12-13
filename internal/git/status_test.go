@@ -77,7 +77,7 @@ func TestComposeStatus(t *testing.T) {
 func TestGitUpstreamMark(t *testing.T) {
 	t.Run("equal", func(t *testing.T) {
 		repoPath := setupTrackedRepo(t)
-		got, err := gitUpstreamMark(repoPath)
+		got, err := gitUpstreamMark(t.Context(), repoPath)
 		if err != nil {
 			t.Fatalf("gitUpstreamMark() error = %v", err)
 		}
@@ -92,7 +92,7 @@ func TestGitUpstreamMark(t *testing.T) {
 		runGit(t, repoPath, "add", "ahead.txt")
 		runGit(t, repoPath, "commit", "-m", "ahead commit")
 
-		got, err := gitUpstreamMark(repoPath)
+		got, err := gitUpstreamMark(t.Context(), repoPath)
 		if err != nil {
 			t.Fatalf("gitUpstreamMark() error = %v", err)
 		}
@@ -112,7 +112,7 @@ func TestGitUpstreamMark(t *testing.T) {
 		runGit(t, pushedPath, "push", "origin", "main")
 		runGit(t, repoPath, "fetch", "origin")
 
-		got, err := gitUpstreamMark(repoPath)
+		got, err := gitUpstreamMark(t.Context(), repoPath)
 		if err != nil {
 			t.Fatalf("gitUpstreamMark() error = %v", err)
 		}
@@ -136,7 +136,7 @@ func TestGitUpstreamMark(t *testing.T) {
 		runGit(t, pushedPath, "push", "origin", "main")
 		runGit(t, repoPath, "fetch", "origin")
 
-		got, err := gitUpstreamMark(repoPath)
+		got, err := gitUpstreamMark(t.Context(), repoPath)
 		if err != nil {
 			t.Fatalf("gitUpstreamMark() error = %v", err)
 		}

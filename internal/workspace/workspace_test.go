@@ -193,7 +193,7 @@ func TestDetectRepo_Symlink(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	repo, err := detectRepo(dir, entries[0])
+	repo, err := detectRepo(t.Context(), dir, entries[0])
 	if err != nil {
 		t.Fatalf("detectRepo() error = %v", err)
 	}
@@ -219,7 +219,7 @@ func TestDetectRepo_RegularFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	repo, err := detectRepo(dir, entries[0])
+	repo, err := detectRepo(t.Context(), dir, entries[0])
 	if err != nil {
 		t.Fatalf("detectRepo() error = %v", err)
 	}
@@ -239,7 +239,7 @@ func TestDetectRepo_DirWithoutGit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	repo, err := detectRepo(dir, entries[0])
+	repo, err := detectRepo(t.Context(), dir, entries[0])
 	if err != nil {
 		t.Fatalf("detectRepo() error = %v", err)
 	}
@@ -260,7 +260,7 @@ func TestDetectRepo_CloneWithGitDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	repo, err := detectRepo(dir, entries[0])
+	repo, err := detectRepo(t.Context(), dir, entries[0])
 	if err != nil {
 		t.Fatalf("detectRepo() error = %v", err)
 	}
@@ -289,7 +289,7 @@ func TestAdd_Symlink(t *testing.T) {
 	}
 	ws := New(dir, cfg)
 
-	if err := ws.Add(repo); err != nil {
+	if err := ws.Add(t.Context(), repo); err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
 
@@ -317,7 +317,7 @@ func TestAdd_CreatesWorkspaceDir(t *testing.T) {
 	}
 	ws := New(dir, cfg)
 
-	if err := ws.Add(repo); err != nil {
+	if err := ws.Add(t.Context(), repo); err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
 
@@ -484,7 +484,7 @@ func TestDetectRepo_GitFileAsClone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	repo, err := detectRepo(dir, entries[0])
+	repo, err := detectRepo(t.Context(), dir, entries[0])
 	if err != nil {
 		t.Fatalf("detectRepo() error = %v", err)
 	}
@@ -525,7 +525,7 @@ func TestSync_SkipsReposNotInFilter(t *testing.T) {
 
 	// This should not error even though repos don't exist
 	// because we're filtering to only sync "repo-a" and it's ok to print warnings
-	result, err := ws.Sync([]string{"repo-a"}, SyncOptions{})
+	result, err := ws.Sync(t.Context(), []string{"repo-a"}, SyncOptions{})
 	if err != nil {
 		t.Errorf("Sync() error = %v", err)
 	}
@@ -550,7 +550,7 @@ func TestSyncSymlink_Missing(t *testing.T) {
 	ws := New(dir, cfg)
 
 	// Should not error, just print a message
-	result, err := ws.Sync(nil, SyncOptions{})
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{})
 	if err != nil {
 		t.Errorf("Sync() error = %v", err)
 	}
@@ -580,7 +580,7 @@ func TestSyncSymlink_Exists(t *testing.T) {
 	}
 	ws := New(dir, cfg)
 
-	result, err := ws.Sync(nil, SyncOptions{})
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{})
 	if err != nil {
 		t.Errorf("Sync() error = %v", err)
 	}
@@ -617,7 +617,7 @@ func TestSyncSymlink_WithGitRepo(t *testing.T) {
 
 	// syncSymlink will try git operations which will fail since it's not a real git repo,
 	// but Sync should not return an error (it prints warnings)
-	result, err := ws.Sync(nil, SyncOptions{})
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{})
 	if err != nil {
 		t.Errorf("Sync() error = %v", err)
 	}
@@ -648,7 +648,7 @@ func TestSyncSymlink_NoBranchNonGitDir(t *testing.T) {
 	ws := New(dir, cfg)
 
 	// No branch configured and target is not a git repo — should just say "ok"
-	result, err := ws.Sync(nil, SyncOptions{})
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{})
 	if err != nil {
 		t.Errorf("Sync() error = %v", err)
 	}
@@ -703,7 +703,7 @@ func TestSyncClone_MissingSkippedWithoutCloneMissing(t *testing.T) {
 	}
 	ws := New(root, cfg)
 
-	result, err := ws.Sync(nil, SyncOptions{})
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{})
 	if err != nil {
 		t.Fatalf("Sync() error = %v", err)
 	}
@@ -727,7 +727,7 @@ func TestSyncClone_CloneMissingDryRunDoesNotClone(t *testing.T) {
 	}
 	ws := New(root, cfg)
 
-	result, err := ws.Sync(nil, SyncOptions{CloneMissing: true, DryRun: true})
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{CloneMissing: true, DryRun: true})
 	if err != nil {
 		t.Fatalf("Sync() error = %v", err)
 	}
@@ -751,7 +751,7 @@ func TestSyncClone_CloneMissingClonesIntoNestedPath(t *testing.T) {
 	}
 	ws := New(root, cfg)
 
-	result, err := ws.Sync(nil, SyncOptions{CloneMissing: true})
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{CloneMissing: true})
 	if err != nil {
 		t.Fatalf("Sync() error = %v", err)
 	}
@@ -763,7 +763,7 @@ func TestSyncClone_CloneMissingClonesIntoNestedPath(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dest, ".git")); err != nil {
 		t.Fatalf("clone missing at %s: %v", dest, err)
 	}
-	if branch := gitCurrentBranch(dest); branch != "main" {
+	if branch := gitCurrentBranch(t.Context(), dest); branch != "main" {
 		t.Errorf("branch = %q, want %q", branch, "main")
 	}
 }
@@ -778,7 +778,7 @@ func TestSyncClone_CloneMissingFailsWithoutSource(t *testing.T) {
 	}
 	ws := New(root, cfg)
 
-	result, err := ws.Sync(nil, SyncOptions{CloneMissing: true})
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{CloneMissing: true})
 	if err != nil {
 		t.Fatalf("Sync() error = %v", err)
 	}
@@ -799,7 +799,7 @@ func TestSyncSymlink_MissingSkippedWithoutCloneMissing(t *testing.T) {
 	}
 	ws := New(root, cfg)
 
-	result, err := ws.Sync(nil, SyncOptions{})
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{})
 	if err != nil {
 		t.Fatalf("Sync() error = %v", err)
 	}
@@ -823,7 +823,7 @@ func TestSyncSymlink_CloneMissingRecreatesLink(t *testing.T) {
 	}
 	ws := New(root, cfg)
 
-	result, err := ws.Sync(nil, SyncOptions{CloneMissing: true})
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{CloneMissing: true})
 	if err != nil {
 		t.Fatalf("Sync() error = %v", err)
 	}
@@ -895,7 +895,7 @@ func TestSyncConcurrent_OutputMatchesSequential(t *testing.T) {
 		var result *SyncResult
 		out := captureStdout(t, func() {
 			var err error
-			result, err = ws.Sync(nil, SyncOptions{CloneMissing: true, Jobs: jobs})
+			result, err = ws.Sync(t.Context(), nil, SyncOptions{CloneMissing: true, Jobs: jobs})
 			if err != nil {
 				t.Errorf("Sync() error = %v", err)
 			}
@@ -988,7 +988,7 @@ func TestSyncClone_CloneProgressGoesToStderr(t *testing.T) {
 			ws := New(root, cfg)
 
 			stdout, stderr := captureStreams(t, func() {
-				if _, err := ws.Sync(nil, SyncOptions{CloneMissing: true, Jobs: jobs}); err != nil {
+				if _, err := ws.Sync(t.Context(), nil, SyncOptions{CloneMissing: true, Jobs: jobs}); err != nil {
 					t.Errorf("Sync() error = %v", err)
 				}
 			})
@@ -1073,7 +1073,7 @@ func TestSync_RecordsOutcomes(t *testing.T) {
 	}
 	ws := New(root, cfg)
 
-	result, err := ws.Sync(nil, SyncOptions{Quiet: true})
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{Quiet: true})
 	if err != nil {
 		t.Fatalf("Sync() error = %v", err)
 	}
@@ -1118,7 +1118,7 @@ func TestScanRepos_ReturnsWarningsInsteadOfPrinting(t *testing.T) {
 
 	ws := New(root, &config.Config{Workspace: "./repos"})
 	out := captureStdout(t, func() {
-		scan, err := ws.ScanRepos()
+		scan, err := ws.ScanRepos(t.Context())
 		if err != nil {
 			t.Fatalf("ScanRepos() error = %v", err)
 		}
@@ -1146,7 +1146,7 @@ func TestAdd_ProgressGoesToInjectedPrinter(t *testing.T) {
 
 	repo := config.Repository{Name: "lib", Path: "lib", Type: config.RepoTypeSymlink, Source: target}
 	stdout := captureStdout(t, func() {
-		if err := ws.Add(repo); err != nil {
+		if err := ws.Add(t.Context(), repo); err != nil {
 			t.Fatalf("Add() error = %v", err)
 		}
 	})
@@ -1210,7 +1210,7 @@ func TestSync_CheckoutPrompt(t *testing.T) {
 			ws.Printer = output.NewSyncPrinter(io.Discard, io.Discard)
 
 			var asked int
-			result, err := ws.Sync(nil, SyncOptions{
+			result, err := ws.Sync(t.Context(), nil, SyncOptions{
 				Quiet: true,
 				ConfirmCheckout: func(r config.Repository, from, to string) (bool, error) {
 					asked++
@@ -1285,7 +1285,7 @@ func TestSync_DirtyPrompt(t *testing.T) {
 				}
 			}
 
-			result, err := ws.Sync(nil, opts)
+			result, err := ws.Sync(t.Context(), nil, opts)
 			if err != nil {
 				t.Fatalf("Sync() error = %v", err)
 			}
@@ -1309,7 +1309,7 @@ func TestSync_DirtyWithNothingToDoIsNotBlocked(t *testing.T) {
 	ws.Printer = output.NewSyncPrinter(io.Discard, io.Discard)
 
 	asked := false
-	result, err := ws.Sync(nil, SyncOptions{
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{
 		Quiet:        true,
 		ConfirmDirty: func(config.Repository, string) (bool, error) { asked = true; return false, nil },
 	})
@@ -1347,7 +1347,7 @@ func TestSync_ReadsWorkingTreeBeforePrompting(t *testing.T) {
 	ws.Printer = output.NewSyncPrinter(io.Discard, io.Discard)
 	repoDir := filepath.Join(ws.Root, "repos", "api")
 
-	result, err := ws.Sync(nil, SyncOptions{
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{
 		Quiet: true,
 		ConfirmCheckout: func(config.Repository, string, string) (bool, error) {
 			if err := os.WriteFile(filepath.Join(repoDir, "f.txt"), []byte("changed\n"), 0644); err != nil {
@@ -1393,7 +1393,7 @@ func TestSync_DryRunSkipsCheckoutPromptAndFetchRequirement(t *testing.T) {
 				return false, nil
 			}
 
-			result, err := ws.Sync(nil, opts)
+			result, err := ws.Sync(t.Context(), nil, opts)
 			if err != nil {
 				t.Fatalf("Sync() error = %v", err)
 			}
@@ -1411,7 +1411,7 @@ func TestSync_DryRunStillConsultsTheDirtyGate(t *testing.T) {
 	ws.Printer = output.NewSyncPrinter(io.Discard, io.Discard)
 
 	asked := false
-	result, err := ws.Sync(nil, SyncOptions{
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{
 		DryRun: true,
 		Quiet:  true,
 		ConfirmDirty: func(config.Repository, string) (bool, error) {
@@ -1510,7 +1510,7 @@ func TestSync_DurationAbsentOnlyForMissing(t *testing.T) {
 			{Name: "absent", Path: "absent", Type: config.RepoTypeClone, Source: "https://example.invalid/absent.git"},
 		},
 	}
-	result, err := New(root, cfg).Sync(nil, SyncOptions{Quiet: true})
+	result, err := New(root, cfg).Sync(t.Context(), nil, SyncOptions{Quiet: true})
 	if err != nil {
 		t.Fatalf("Sync() error = %v", err)
 	}

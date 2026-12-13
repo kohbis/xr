@@ -10,6 +10,7 @@ package github
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -41,7 +42,7 @@ var (
 	run      = runGH
 )
 
-func runGH(args ...string) ([]byte, error) {
+func runGH(ctx context.Context, args ...string) ([]byte, error) {
 	if Disabled() {
 		return nil, ErrDisabled
 	}
@@ -92,8 +93,8 @@ func DefaultHost() string {
 // LoggedIn reports whether gh has credentials for host, from its own login or
 // from GH_TOKEN / GH_ENTERPRISE_TOKEN. It only reads local state, so it does
 // not reach the network.
-func LoggedIn(host string) bool {
-	_, err := run("auth", "token", "--hostname", host)
+func LoggedIn(ctx context.Context, host string) bool {
+	_, err := run(ctx, "auth", "token", "--hostname", host)
 	return err == nil
 }
 
@@ -149,7 +150,7 @@ var (
 
 // isGitHubHost reports whether gh can talk to host: github.com always, any
 // other host (GitHub Enterprise) when gh has credentials for it.
-func isGitHubHost(host string) bool {
+func isGitHubHost(ctx context.Context, host string) bool {
 	if host == "github.com" {
 		return true
 	}
@@ -158,20 +159,20 @@ func isGitHubHost(host string) bool {
 	if known, ok := hostCache[host]; ok {
 		return known
 	}
-	_, err := run("auth", "token", "--hostname", host)
+	_, err := run(ctx, "auth", "token", "--hostname", host)
 	hostCache[host] = err == nil
 	return err == nil
 }
 
 // RepoFromOrigin returns the GitHub repository the origin remote of the git
 // repository at repoDir points at, or ErrNotGitHub.
-func RepoFromOrigin(repoDir string) (Repo, error) {
-	remote, err := git.RemoteURL(repoDir)
+func RepoFromOrigin(ctx context.Context, repoDir string) (Repo, error) {
+	remote, err := git.RemoteURL(ctx, repoDir)
 	if err != nil {
 		return Repo{}, fmt.Errorf("reading origin: %w", err)
 	}
 	repo, ok := ParseRemote(remote)
-	if !ok || !isGitHubHost(repo.Host) {
+	if !ok || !isGitHubHost(ctx, repo.Host) {
 		return Repo{}, fmt.Errorf("%w: %s", ErrNotGitHub, remote)
 	}
 	return repo, nil

@@ -33,7 +33,7 @@ func TestAnalyzeRepo_BasicStructure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	info, err := AnalyzeRepo("my-repo", repoDir, 0)
+	info, err := AnalyzeRepo(t.Context(), "my-repo", repoDir, 0)
 	if err != nil {
 		t.Fatalf("AnalyzeRepo() error = %v", err)
 	}
@@ -67,7 +67,7 @@ func TestAnalyzeRepo_DetectsLanguageFromDepFile(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			info, err := AnalyzeRepo("repo", dir, 0)
+			info, err := AnalyzeRepo(t.Context(), "repo", dir, 0)
 			if err != nil {
 				t.Fatalf("AnalyzeRepo() error = %v", err)
 			}
@@ -92,7 +92,7 @@ func TestAnalyzeRepo_SkipsHiddenDirs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	info, err := AnalyzeRepo("repo", dir, 0)
+	info, err := AnalyzeRepo(t.Context(), "repo", dir, 0)
 	if err != nil {
 		t.Fatalf("AnalyzeRepo() error = %v", err)
 	}
@@ -122,7 +122,7 @@ func TestAnalyzeRepo_SkipsIgnoredByGitignore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	info, err := AnalyzeRepo("repo", dir, 0)
+	info, err := AnalyzeRepo(t.Context(), "repo", dir, 0)
 	if err != nil {
 		t.Fatalf("AnalyzeRepo() error = %v", err)
 	}
@@ -156,7 +156,7 @@ func TestAnalyzeRepo_MaxDepth(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	info, err := AnalyzeRepo("repo", dir, 2)
+	info, err := AnalyzeRepo(t.Context(), "repo", dir, 2)
 	if err != nil {
 		t.Fatalf("AnalyzeRepo() error = %v", err)
 	}
@@ -176,7 +176,7 @@ func TestAnalyzeRepo_DepFileMarkedIsDep(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	info, err := AnalyzeRepo("repo", dir, 0)
+	info, err := AnalyzeRepo(t.Context(), "repo", dir, 0)
 	if err != nil {
 		t.Fatalf("AnalyzeRepo() error = %v", err)
 	}
@@ -232,7 +232,7 @@ func TestNode_SortingDirsFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	info, err := AnalyzeRepo("repo", dir, 0)
+	info, err := AnalyzeRepo(t.Context(), "repo", dir, 0)
 	if err != nil {
 		t.Fatalf("AnalyzeRepo() error = %v", err)
 	}

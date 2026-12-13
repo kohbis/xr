@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -55,7 +56,7 @@ func execute() error {
 	// Every subcommand is registered by now: package init functions run before
 	// main, and cobra adds its own completion command in InitDefaultCompletionCmd.
 	shellcomp.OfferFlags(rootCmd)
-	return rootCmd.Execute()
+	return rootCmd.ExecuteContext(context.Background())
 }
 
 // SetVersion sets rootCmd.Version for Cobra's --version / -v (see spf13/cobra Command.Version).

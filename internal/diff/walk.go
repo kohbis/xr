@@ -1,6 +1,7 @@
 package diff
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,8 +22,8 @@ type walkOptions struct {
 // untracked files that are not ignored), so build output, dependency trees and
 // the .git directory never take part in a comparison. Outside git it falls back
 // to walking the directory, still skipping .git.
-func walkFiles(repoPath string, opts walkOptions, fn func(rel, abs string) error) error {
-	if files, err := git.ListFiles(repoPath); err == nil {
+func walkFiles(ctx context.Context, repoPath string, opts walkOptions, fn func(rel, abs string) error) error {
+	if files, err := git.ListFiles(ctx, repoPath); err == nil {
 		for _, rel := range files {
 			if opts.skipHidden && isHiddenPath(rel) {
 				continue

@@ -65,7 +65,7 @@ func targetNames(cfg *config.Config) []string {
 func TestResolveTargets_Workspace(t *testing.T) {
 	cfg := setupWorktreeWorkspace(t)
 
-	got, wsDir, filter, err := resolveTargets(cfg, []string{"api"}, "")
+	got, wsDir, filter, err := resolveTargets(t.Context(), cfg, []string{"api"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestResolveTargets_Worktrees(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			view, wsDir, filter, err := resolveTargets(cfg, tt.repos, tt.pattern)
+			view, wsDir, filter, err := resolveTargets(t.Context(), cfg, tt.repos, tt.pattern)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +124,7 @@ func TestResolveTargets_Worktrees(t *testing.T) {
 
 	// Tags of the parent repository travel with the view, so output that
 	// reports them stays meaningful.
-	view, _, _, err := resolveTargets(cfg, nil, "feat-x")
+	view, _, _, err := resolveTargets(t.Context(), cfg, nil, "feat-x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,10 +136,10 @@ func TestResolveTargets_Worktrees(t *testing.T) {
 func TestResolveTargets_WorktreeErrors(t *testing.T) {
 	cfg := setupWorktreeWorkspace(t)
 
-	if _, _, _, err := resolveTargets(cfg, nil, " "); err == nil {
+	if _, _, _, err := resolveTargets(t.Context(), cfg, nil, " "); err == nil {
 		t.Error("a blank pattern must be rejected rather than matching nothing silently")
 	}
-	if _, _, _, err := resolveTargets(cfg, nil, "feat-["); err == nil {
+	if _, _, _, err := resolveTargets(t.Context(), cfg, nil, "feat-["); err == nil {
 		t.Error("a malformed glob must be rejected")
 	}
 }

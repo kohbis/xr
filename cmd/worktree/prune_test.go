@@ -12,6 +12,8 @@ func TestPruneBranchNeedsMergedOrClosed(t *testing.T) {
 	pruneBranch = "feat-x*"
 	t.Cleanup(func() { pruneBranch = "" })
 
+	pruneCmd.SetContext(t.Context())
+
 	err := pruneCmd.RunE(pruneCmd, nil)
 	if err == nil || !strings.Contains(err.Error(), "--merged, --pr-merged or --closed") {
 		t.Fatalf("prune -b without --merged or --closed: error = %v, want it to require one", err)
@@ -25,6 +27,8 @@ func TestPruneDeleteBranchNeedsMergedOrClosed(t *testing.T) {
 	pruneDeleteBranch = true
 	t.Cleanup(func() { pruneDeleteBranch = false })
 
+	pruneCmd.SetContext(t.Context())
+
 	err := pruneCmd.RunE(pruneCmd, nil)
 	if err == nil || !strings.Contains(err.Error(), "--delete-branch") {
 		t.Fatalf("prune --delete-branch without --merged or --closed: error = %v, want it to require one", err)
@@ -37,6 +41,8 @@ func TestPrunePRMergedSatisfiesBranchAndDeleteBranch(t *testing.T) {
 	t.Chdir(t.TempDir()) // no repos.yaml, so the run stops at loading the config
 	pruneBranch, pruneDeleteBranch, prunePRMerged = "feat-x*", true, true
 	t.Cleanup(func() { pruneBranch, pruneDeleteBranch, prunePRMerged = "", false, false })
+
+	pruneCmd.SetContext(t.Context())
 
 	err := pruneCmd.RunE(pruneCmd, nil)
 	if err == nil {

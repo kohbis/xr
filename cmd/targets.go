@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -33,7 +34,7 @@ func registerWorktreeFlag(cmd *cobra.Command, target *string, verb string) {
 //
 // Worktrees whose directory is gone (prunable) are left out: there is nothing
 // to run in, and 'xr worktree prune' is where they are dealt with.
-func resolveTargets(cfg *config.Config, repoFilter []string, worktreePattern string) (*config.Config, string, []string, error) {
+func resolveTargets(ctx context.Context, cfg *config.Config, repoFilter []string, worktreePattern string) (*config.Config, string, []string, error) {
 	if worktreePattern == "" {
 		wsDir, err := cfg.WorkspaceDir()
 		if err != nil {
@@ -46,7 +47,7 @@ func resolveTargets(cfg *config.Config, repoFilter []string, worktreePattern str
 	}
 
 	m := worktree.New(cfg.Root(), cfg)
-	entries, err := m.List(cfg.Select(repoFilter), worktreePattern)
+	entries, err := m.List(ctx, cfg.Select(repoFilter), worktreePattern)
 	if err != nil {
 		return nil, "", nil, fmt.Errorf("listing worktrees: %w", err)
 	}

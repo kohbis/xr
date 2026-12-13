@@ -116,7 +116,7 @@ func TestBranchMerged(t *testing.T) {
 			tt.setup(t, dir)
 			runGit(t, dir, "checkout", "-q", "main")
 
-			got, err := BranchMerged(dir, "feat", "refs/heads/main")
+			got, err := BranchMerged(t.Context(), dir, "feat", "refs/heads/main")
 			if err != nil {
 				t.Fatalf("BranchMerged() error = %v", err)
 			}
@@ -143,7 +143,7 @@ func TestRemoteDefaultRef(t *testing.T) {
 		{"missing", "refs/remotes/origin/main"},
 	}
 	for _, tt := range tests {
-		got, err := RemoteDefaultRef(dir, tt.branch)
+		got, err := RemoteDefaultRef(t.Context(), dir, tt.branch)
 		if err != nil {
 			t.Fatalf("RemoteDefaultRef(%q) error = %v", tt.branch, err)
 		}
@@ -153,7 +153,7 @@ func TestRemoteDefaultRef(t *testing.T) {
 	}
 
 	runGit(t, dir, "remote", "set-head", "origin", "--delete")
-	got, err := RemoteDefaultRef(dir, "")
+	got, err := RemoteDefaultRef(t.Context(), dir, "")
 	if err != nil {
 		t.Fatalf("RemoteDefaultRef without origin/HEAD error = %v", err)
 	}

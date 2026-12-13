@@ -68,6 +68,7 @@ func TestExecTagAndRepoAreAND(t *testing.T) {
 			execRepo = tt.repos
 
 			out, err := captureStdout(t, func() error {
+				execCmd.SetContext(t.Context())
 				return execCmd.RunE(execCmd, []string{"true"})
 			})
 			if err != nil {

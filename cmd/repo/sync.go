@@ -162,7 +162,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	result, err := ws.Sync(args, opts)
+	result, err := ws.Sync(cmd.Context(), args, opts)
 	if err != nil {
 		return fmt.Errorf("syncing workspace: %w", err)
 	}

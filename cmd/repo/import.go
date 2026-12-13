@@ -2,6 +2,7 @@ package repo
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -102,9 +103,9 @@ Examples:
 			warnings []string
 		)
 		if importGitHub != "" {
-			newRepos, warnings, err = githubRepos(cfg)
+			newRepos, warnings, err = githubRepos(cmd.Context(), cfg)
 		} else {
-			newRepos, warnings, err = scannedRepos(cfg)
+			newRepos, warnings, err = scannedRepos(cmd.Context(), cfg)
 		}
 		if err != nil {
 			return err
@@ -222,8 +223,8 @@ func printImportJSON(repos []config.Repository, warnings []string) error {
 
 // scannedRepos returns the repositories found in the workspace directory that
 // repos.yaml does not list yet.
-func scannedRepos(cfg *config.Config) ([]config.Repository, []string, error) {
-	scan, err := newWorkspace(cfg).ScanRepos()
+func scannedRepos(ctx context.Context, cfg *config.Config) ([]config.Repository, []string, error) {
+	scan, err := newWorkspace(cfg).ScanRepos(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("scanning workspace: %w", err)
 	}
@@ -243,8 +244,8 @@ func scannedRepos(cfg *config.Config) ([]config.Repository, []string, error) {
 
 // githubRepos returns the repositories of the --github owner that repos.yaml
 // does not list yet.
-func githubRepos(cfg *config.Config) ([]config.Repository, []string, error) {
-	listed, truncated, err := github.ListRepos(importGitHub)
+func githubRepos(ctx context.Context, cfg *config.Config) ([]config.Repository, []string, error) {
+	listed, truncated, err := github.ListRepos(ctx, importGitHub)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing repositories of %s: %w", importGitHub, err)
 	}

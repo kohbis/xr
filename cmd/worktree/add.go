@@ -70,7 +70,7 @@ Examples:
 			return nil
 		}
 
-		result, err := m.Add(branch, repos, wt.AddOptions{
+		result, err := m.Add(cmd.Context(), branch, repos, wt.AddOptions{
 			Create: addCreate,
 			Base:   addBase,
 			DryRun: addDryRun,

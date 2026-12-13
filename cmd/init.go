@@ -114,7 +114,7 @@ Examples:
 		fmt.Printf("Initializing workspace in %s\n", absDir)
 
 		ws := workspace.New(absDir, cfg)
-		if err := ws.Init(); err != nil {
+		if err := ws.Init(cmd.Context()); err != nil {
 			return fmt.Errorf("initializing workspace: %w", err)
 		}
 

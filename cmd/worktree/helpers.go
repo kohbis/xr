@@ -79,7 +79,7 @@ func completeBranches(cmd *cobra.Command, _ []string, toComplete string) ([]stri
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	entries, err := m.List(m.Config.Repositories, "")
+	entries, err := m.List(cmd.Context(), m.Config.Repositories, "")
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}

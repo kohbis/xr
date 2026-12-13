@@ -18,7 +18,7 @@ func TestListRepos(t *testing.T) {
 		]`), nil
 	})
 
-	repos, truncated, err := ListRepos("acme")
+	repos, truncated, err := ListRepos(t.Context(), "acme")
 	if err != nil {
 		t.Fatalf("ListRepos() error = %v", err)
 	}

@@ -2,6 +2,7 @@ package diff
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -100,7 +101,7 @@ func scanRepos[T any](targets []repoTarget, jobs int, fn func(repoTarget) T) []T
 
 // CompareFile finds fileName in each repository and returns the comparison
 // along with how long each scanned repository took, in configuration order.
-func CompareFile(cfg *config.Config, wsDir, fileName string, repoFilter []string, jobs int) ([]FileComparison, []RepoTiming, error) {
+func CompareFile(ctx context.Context, cfg *config.Config, wsDir, fileName string, repoFilter []string, jobs int) ([]FileComparison, []RepoTiming, error) {
 	targets := repoTargets(cfg, wsDir, repoFilter)
 
 	type scan struct {
@@ -109,7 +110,7 @@ func CompareFile(cfg *config.Config, wsDir, fileName string, repoFilter []string
 	}
 	perRepo := scanRepos(targets, jobs, func(t repoTarget) scan {
 		start := time.Now()
-		files := compareRepo(t, fileName)
+		files := compareRepo(ctx, t, fileName)
 		return scan{files: files, took: time.Since(start)}
 	})
 
@@ -132,14 +133,17 @@ func CompareFile(cfg *config.Config, wsDir, fileName string, repoFilter []string
 }
 
 // compareRepo returns the copies of fileName found in one repository.
-func compareRepo(t repoTarget, fileName string) []RepoFile {
+func compareRepo(ctx context.Context, t repoTarget, fileName string) []RepoFile {
 	var found []string
-	_ = walkFiles(t.path, walkOptions{}, func(rel, abs string) error {
+	err := walkFiles(ctx, t.path, walkOptions{}, func(rel, abs string) error {
 		if path.Base(rel) == fileName {
 			found = append(found, abs)
 		}
 		return nil
 	})
+	if err != nil {
+		return nil
+	}
 
 	var files []RepoFile
 	for _, f := range found {
@@ -160,7 +164,7 @@ func compareRepo(t repoTarget, fileName string) []RepoFile {
 // SearchPattern reports where pattern occurs in each repository, in the order
 // the repositories are configured. Repositories missing from the workspace are
 // left out; a repository that could not be scanned is reported with Error set.
-func SearchPattern(cfg *config.Config, wsDir, pattern string, repoFilter []string, jobs int) ([]PatternResult, error) {
+func SearchPattern(ctx context.Context, cfg *config.Config, wsDir, pattern string, repoFilter []string, jobs int) ([]PatternResult, error) {
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, fmt.Errorf("invalid pattern: %w", err)
@@ -171,7 +175,7 @@ func SearchPattern(cfg *config.Config, wsDir, pattern string, repoFilter []strin
 	results := scanRepos(targets, jobs, func(t repoTarget) PatternResult {
 		start := time.Now()
 		result := PatternResult{Repo: t.name, Matches: []PatternOccurrence{}}
-		err := walkFiles(t.path, walkOptions{skipHidden: true}, func(rel, abs string) error {
+		err := walkFiles(ctx, t.path, walkOptions{skipHidden: true}, func(rel, abs string) error {
 			f, err := os.Open(abs)
 			if err != nil {
 				return nil
@@ -204,12 +208,12 @@ func SearchPattern(cfg *config.Config, wsDir, pattern string, repoFilter []strin
 	return results, nil
 }
 
-func SearchHistoryResults(cfg *config.Config, wsDir, query string, repoFilter []string, jobs int) ([]HistoryResult, error) {
+func SearchHistoryResults(ctx context.Context, cfg *config.Config, wsDir, query string, repoFilter []string, jobs int) ([]HistoryResult, error) {
 	targets := repoTargets(cfg, wsDir, repoFilter)
 
 	results := scanRepos(targets, jobs, func(t repoTarget) HistoryResult {
 		start := time.Now()
-		out, err := git.RunOutput(t.path, "log", "--all", "--oneline", "--grep="+query)
+		out, err := git.RunOutput(ctx, t.path, "log", "--all", "--oneline", "--grep="+query)
 		took := time.Since(start)
 		if err != nil {
 			return HistoryResult{
@@ -237,13 +241,13 @@ func SearchHistoryResults(cfg *config.Config, wsDir, query string, repoFilter []
 // args to git diff, and returns the output per repository in configuration
 // order. Use an empty repoFilter to include all configured repos that exist on
 // disk. git's exit status 1 (differences found) is not an error.
-func GitDiff(cfg *config.Config, wsDir string, repoFilter []string, gitArgs []string, jobs int) []GitDiffResult {
+func GitDiff(ctx context.Context, cfg *config.Config, wsDir string, repoFilter []string, gitArgs []string, jobs int) []GitDiffResult {
 	gitCmd := append([]string{"-c", "core.pager=cat", "diff"}, gitArgs...)
 	targets := repoTargets(cfg, wsDir, repoFilter)
 
 	return scanRepos(targets, jobs, func(t repoTarget) GitDiffResult {
 		result := GitDiffResult{Repo: t.name}
-		out, err := git.RunCombinedOutput(t.path, gitCmd...)
+		out, err := git.RunCombinedOutput(ctx, t.path, gitCmd...)
 		result.Output = string(out)
 		if err != nil {
 			var exitErr *exec.ExitError
@@ -255,7 +259,7 @@ func GitDiff(cfg *config.Config, wsDir string, repoFilter []string, gitArgs []st
 	})
 }
 
-func DiffFiles(file1, file2 RepoFile) (string, error) {
+func DiffFiles(ctx context.Context, file1, file2 RepoFile) (string, error) {
 	tmpDir := os.TempDir()
 
 	f1Path := filepath.Join(tmpDir, "xr_diff_a_"+filepath.Base(file1.Path))
