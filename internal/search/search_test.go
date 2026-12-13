@@ -646,11 +646,16 @@ func TestSearch_JobsKeepsErrorOrder(t *testing.T) {
 	cfg := &config.Config{Repositories: repos}
 
 	for _, jobs := range []int{1, 2, 5} {
-		var failed []string
+		var failed, timed []string
 		matches, err := Search(cfg, wsDir, Options{
-			Pattern:     "needle",
-			Jobs:        jobs,
-			OnRepoError: func(repo string, _ error) { failed = append(failed, repo) },
+			Pattern: "needle",
+			Jobs:    jobs,
+			OnRepoSearched: func(repo string, _ time.Duration, err error) {
+				timed = append(timed, repo)
+				if err != nil {
+					failed = append(failed, repo)
+				}
+			},
 		})
 		if err != nil {
 			t.Fatalf("Search(jobs=%d) error = %v", jobs, err)
@@ -665,6 +670,10 @@ func TestSearch_JobsKeepsErrorOrder(t *testing.T) {
 		}
 		if want := []string{"bravo", "delta"}; !slices.Equal(failed, want) {
 			t.Errorf("jobs=%d failed repos = %v, want %v", jobs, failed, want)
+		}
+		// Failed repositories were searched too, so they are reported, in order.
+		if !slices.Equal(timed, names) {
+			t.Errorf("jobs=%d timed repos = %v, want %v", jobs, timed, names)
 		}
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/git"
@@ -341,6 +342,20 @@ type Outcome struct {
 	Detail string `json:"detail,omitempty"`
 	// BranchDeleted reports that a removal also deleted the local branch.
 	BranchDeleted bool `json:"branch_deleted,omitempty"`
+	// Duration is the wall time spent producing the outcome, whatever its
+	// status. It is reported as duration_ms on the repository's entry, not in
+	// data.
+	Duration *time.Duration `json:"-"`
+}
+
+// timed runs work and records how long it took on the outcome it returns. A
+// skipped or preview outcome still took the time to decide.
+func timed(work func() Outcome) Outcome {
+	start := time.Now()
+	o := work()
+	d := time.Since(start)
+	o.Duration = &d
+	return o
 }
 
 const (
@@ -386,6 +401,9 @@ type RepoSummary struct {
 	Error string
 	// Counts is the number of outcomes per status.
 	Counts map[string]int
+	// Duration is the sum of the outcomes' durations; nil when no outcome
+	// carries one.
+	Duration *time.Duration
 }
 
 // ByRepo returns one summary per repository, in the order each repository
@@ -405,6 +423,13 @@ func (r *Result) ByRepo() []RepoSummary {
 		}
 		s := &summaries[i]
 		s.Counts[o.Status]++
+		if o.Duration != nil {
+			total := *o.Duration
+			if s.Duration != nil {
+				total += *s.Duration
+			}
+			s.Duration = &total
+		}
 		if severity(o.Status) > severity(s.Status) {
 			s.Status = o.Status
 		}
@@ -458,8 +483,7 @@ func (m *Manager) Add(branch string, repos []config.Repository, opts AddOptions)
 
 	result := &Result{}
 	for _, repo := range repos {
-		outcome := m.addOne(branch, repo, opts)
-		result.Outcomes = append(result.Outcomes, outcome)
+		result.Outcomes = append(result.Outcomes, timed(func() Outcome { return m.addOne(branch, repo, opts) }))
 	}
 	return result, nil
 }
@@ -580,7 +604,7 @@ func (m *Manager) Remove(entries []Entry, opts RemoveOptions) (*Result, error) {
 
 	result := &Result{}
 	for _, entry := range entries {
-		result.Outcomes = append(result.Outcomes, m.removeOne(entry, dirByRepo, opts))
+		result.Outcomes = append(result.Outcomes, timed(func() Outcome { return m.removeOne(entry, dirByRepo, opts) }))
 	}
 	return result, nil
 }
@@ -632,24 +656,26 @@ func (m *Manager) DeleteBranches(entries []Entry, dryRun bool) *Result {
 
 	result := &Result{}
 	for _, entry := range entries {
-		outcome := Outcome{Repo: entry.Repo, Branch: entry.Branch}
-		dir, ok := dirByRepo[entry.Repo]
-		switch {
-		case !ok:
-			outcome.Status = StatusFailed
-			outcome.Detail = "repository not available in workspace"
-		case dryRun:
-			outcome.Status = StatusPreview
-			outcome.Detail = "would delete branch " + entry.Branch
-		default:
-			if err := git.DeleteBranch(dir, entry.Branch, entry.Head); err != nil {
+		result.Outcomes = append(result.Outcomes, timed(func() Outcome {
+			outcome := Outcome{Repo: entry.Repo, Branch: entry.Branch}
+			dir, ok := dirByRepo[entry.Repo]
+			switch {
+			case !ok:
 				outcome.Status = StatusFailed
-				outcome.Detail = err.Error()
-			} else {
-				outcome.Status = StatusDeleted
+				outcome.Detail = "repository not available in workspace"
+			case dryRun:
+				outcome.Status = StatusPreview
+				outcome.Detail = "would delete branch " + entry.Branch
+			default:
+				if err := git.DeleteBranch(dir, entry.Branch, entry.Head); err != nil {
+					outcome.Status = StatusFailed
+					outcome.Detail = err.Error()
+				} else {
+					outcome.Status = StatusDeleted
+				}
 			}
-		}
-		result.Outcomes = append(result.Outcomes, outcome)
+			return outcome
+		}))
 	}
 	return result
 }
@@ -659,7 +685,7 @@ func (m *Manager) DeleteBranches(entries []Entry, dryRun bool) *Result {
 func (m *Manager) Prune(repos []config.Repository, dryRun bool) (*Result, error) {
 	result := &Result{}
 	for _, repo := range repos {
-		result.Outcomes = append(result.Outcomes, m.pruneOne(repo, dryRun))
+		result.Outcomes = append(result.Outcomes, timed(func() Outcome { return m.pruneOne(repo, dryRun) }))
 	}
 	return result, nil
 }

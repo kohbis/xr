@@ -129,7 +129,7 @@ func TestSearchPattern_SkipsGitDirAndIgnoredFiles(t *testing.T) {
 		t.Errorf("matches = %+v, want only main.go", result[0].Matches)
 	}
 
-	comparisons, err := CompareFile(cfg, reposDir, "out.txt", nil, 1)
+	comparisons, _, err := CompareFile(cfg, reposDir, "out.txt", nil, 1)
 	if err != nil {
 		t.Fatalf("CompareFile() error = %v", err)
 	}
@@ -222,9 +222,12 @@ func TestCompareFile_TwoReposWithSameFile(t *testing.T) {
 		},
 	}
 
-	comparisons, err := CompareFile(cfg, reposDir, "Makefile", nil, 1)
+	comparisons, timings, err := CompareFile(cfg, reposDir, "Makefile", nil, 1)
 	if err != nil {
 		t.Fatalf("CompareFile() error = %v", err)
+	}
+	if len(timings) != 2 || timings[0].Repo != "repo-a" || timings[1].Repo != "repo-b" {
+		t.Errorf("timings = %+v, want one per repository in configuration order", timings)
 	}
 
 	if len(comparisons) != 1 {
@@ -253,7 +256,7 @@ func TestCompareFile_SingleRepoNoComparison(t *testing.T) {
 		},
 	}
 
-	comparisons, err := CompareFile(cfg, reposDir, "file.txt", nil, 1)
+	comparisons, _, err := CompareFile(cfg, reposDir, "file.txt", nil, 1)
 	if err != nil {
 		t.Fatalf("CompareFile() error = %v", err)
 	}
@@ -286,7 +289,7 @@ func TestCompareFile_NestedFiles(t *testing.T) {
 		},
 	}
 
-	comparisons, err := CompareFile(cfg, reposDir, "app.conf", nil, 1)
+	comparisons, _, err := CompareFile(cfg, reposDir, "app.conf", nil, 1)
 	if err != nil {
 		t.Fatalf("CompareFile() error = %v", err)
 	}
@@ -317,7 +320,7 @@ func TestCompareFile_FileNotFound(t *testing.T) {
 		},
 	}
 
-	comparisons, err := CompareFile(cfg, reposDir, "nonexistent.txt", nil, 1)
+	comparisons, _, err := CompareFile(cfg, reposDir, "nonexistent.txt", nil, 1)
 	if err != nil {
 		t.Fatalf("CompareFile() error = %v", err)
 	}
@@ -571,7 +574,7 @@ func TestJobsDoNotChangeResults(t *testing.T) {
 			return strings.Join(lines, "\n")
 		},
 		"file": func(jobs int) string {
-			comparisons, err := CompareFile(cfg, reposDir, "config.txt", nil, jobs)
+			comparisons, _, err := CompareFile(cfg, reposDir, "config.txt", nil, jobs)
 			if err != nil {
 				t.Fatalf("CompareFile(jobs=%d) error = %v", jobs, err)
 			}

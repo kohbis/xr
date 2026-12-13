@@ -122,7 +122,7 @@ Use `internal/output` for terminal formatting and machine-readable output: ANSI 
 `internal/` packages must not write to stdout or stderr on their own — a command with `--json` has to keep stdout clean, and tests should not have to capture pipes. Give the caller the content instead, in whichever of these three shapes fits:
 
 - **return the rendered text**, for pure formatting (`structure.Render`);
-- **return a result**, for per-repository work whose outcome the caller reports or serializes (`worktree.Result`, `workspace.ScanResult.Warnings`, `diff.GitDiffResult`, `diff.PatternResult.Error`, `search.Options.OnRepoError`);
+- **return a result**, for per-repository work whose outcome the caller reports or serializes (`worktree.Result`, `workspace.ScanResult.Warnings`, `diff.GitDiffResult`, `diff.PatternResult.Error`, `search.Options.OnRepoSearched`);
 - **take an injected writer or printer**, for long-running progress that must stream (`workspace.Workspace.Printer`, the `*output.SyncPrinter` passed through sync).
 
 Failures belong in the returned result as an `Error` field rather than as a placeholder string inside the data (never `"(no git history available)"` in a results slice), so the `cmd/` layer can decide between a warning, a JSON `status: failed`, and the exit status.
@@ -155,7 +155,7 @@ Which commands accept `--json` or `--report` is on each command's `--help`. `xr 
 
 `internal/search` must return the same matches whichever engine runs. `listFiles` (built on `git.ListFiles`) is the single file set both engines search, the glob and the binary check are applied in Go rather than delegated to ripgrep, and results are sorted per repository because ripgrep answers a batch out of order. ripgrep is invoked with explicit paths, batched to stay inside the argument-size limit, and with `--field-match-separator` / `--field-context-separator` so its output parses unambiguously. When changing either engine, extend `TestSearchRepo_EnginesAgree` rather than only the engine you touched.
 
-Warnings from `internal/` scans must not be printed from inside the package: `internal/search` reports per-repository errors through `Options.OnRepoError` and `internal/diff.SearchPattern` returns them in `PatternResult.Error`, so the `cmd/` layer can keep `--json` output clean. `internal/diff` scans only the files git knows about (`git.ListFiles`: tracked plus untracked, not ignored) and returns results in configuration order.
+Warnings from `internal/` scans must not be printed from inside the package: `internal/search` reports each repository's duration and error through `Options.OnRepoSearched` and `internal/diff.SearchPattern` returns them in `PatternResult.Error`, so the `cmd/` layer can keep `--json` output clean. `internal/diff` scans only the files git knows about (`git.ListFiles`: tracked plus untracked, not ignored) and returns results in configuration order.
 
 ### Commit messages
 
@@ -215,7 +215,7 @@ Changelog excludes unscoped `docs:`, `test:` and `chore:` commits; scoped ones s
 `internal/parallel` is the single implementation of "run N items concurrently, keep the order":
 
 - `parallel.Run(n, jobs, stdout, stderr, fn)` gives each item its own buffers and flushes them in index order, so a concurrent run produces byte-identical output to a sequential one.
-- `parallel.Results(n, jobs, fn)` is the counterpart for work that returns a value rather than writing output (`internal/search`): the results come back in index order, and the `cmd/` layer reports them itself. Per-repository callbacks such as `search.Options.OnRepoError` must then be invoked from that ordered walk, not from inside a worker.
+- `parallel.Results(n, jobs, fn)` is the counterpart for work that returns a value rather than writing output (`internal/search`): the results come back in index order, and the `cmd/` layer reports them itself. Per-repository callbacks such as `search.Options.OnRepoSearched` must then be invoked from that ordered walk, not from inside a worker.
 - Below two effective workers it passes the real streams through, so output still streams live.
 - stdout and stderr are buffered separately; redirection must keep working. Subprocess output must be routed to the matching stream (see `output.SyncPrinter.Writer` / `ErrWriter`) rather than folded into one.
 

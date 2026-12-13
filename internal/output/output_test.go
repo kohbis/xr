@@ -2,9 +2,11 @@ package output
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func captureStdout(t *testing.T, fn func()) string {
@@ -231,5 +233,39 @@ func TestPrintActionSummary(t *testing.T) {
 				t.Errorf("PrintActionSummary() = %q, want %q", out, tt.want)
 			}
 		})
+	}
+}
+
+func TestDurationJSON(t *testing.T) {
+	// Start the command two hours ago, so the stamped value cannot pass by
+	// being the zero value.
+	const ago = 2 * time.Hour
+	commandStart = time.Now().Add(-ago)
+	t.Cleanup(func() { commandStart = time.Time{} })
+	out := captureStdout(t, func() {
+		if err := PrintJSON(CommandResult{
+			Command: "exec",
+			Repos: []RepoResult{
+				{Name: "ran", Status: "ok", DurationMS: Millis(300 * time.Microsecond)},
+				{Name: "gone", Status: "skipped", DurationMS: nil},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("invalid JSON %q: %v", out, err)
+	}
+	if d, ok := got["duration_ms"].(float64); !ok || d < float64(ago.Milliseconds()) {
+		t.Errorf("top-level duration_ms = %v, want at least %d", got["duration_ms"], ago.Milliseconds())
+	}
+	repos := got["repos"].([]any)
+	if d, ok := repos[0].(map[string]any)["duration_ms"]; !ok || d.(float64) != 0 {
+		t.Errorf("repo that ran: duration_ms = %v, want 0 present", d)
+	}
+	if _, ok := repos[1].(map[string]any)["duration_ms"]; ok {
+		t.Errorf("repo that did not run reports duration_ms")
 	}
 }

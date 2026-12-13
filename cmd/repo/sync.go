@@ -196,7 +196,10 @@ func runSync(cmd *cobra.Command, args []string) error {
 func syncResultJSON(result *workspace.SyncResult, dryRun bool) output.CommandResult {
 	repos := make([]output.RepoResult, 0, len(result.Repos))
 	for _, r := range result.Repos {
-		repos = append(repos, output.RepoResultFrom(r.Name, r.Status, r.Detail))
+		rr := output.RepoResultFrom(r.Name, r.Status, r.Detail)
+		// Absent only for a repository missing from the workspace.
+		rr.DurationMS = output.MillisOf(r.Duration)
+		repos = append(repos, rr)
 	}
 	outcomes := result.Repos
 	if outcomes == nil {

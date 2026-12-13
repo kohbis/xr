@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/github"
@@ -298,6 +299,9 @@ func TestAddListRemove(t *testing.T) {
 	removeResult, err := m.Remove(entries, RemoveOptions{})
 	if err != nil {
 		t.Fatalf("Remove() error = %v", err)
+	}
+	if removeResult.Outcomes[0].Duration == nil {
+		t.Error("Remove() outcome has no duration although git ran")
 	}
 	if got := removeResult.Outcomes[0]; got.Status != StatusRemoved {
 		t.Fatalf("Remove() outcome = %+v, want status %q", got, StatusRemoved)
@@ -1146,5 +1150,36 @@ func TestResultByRepo(t *testing.T) {
 	first := (&Result{Outcomes: []Outcome{{Repo: "api", Status: StatusRemoved}, {Repo: "api", Status: StatusPruned}}}).ByRepo()
 	if first[0].Status != StatusRemoved {
 		t.Errorf("ByRepo() status = %q, want the first change, %q", first[0].Status, StatusRemoved)
+	}
+}
+
+func TestResultByRepoDuration(t *testing.T) {
+	d := func(v time.Duration) *time.Duration { return &v }
+	r := &Result{Outcomes: []Outcome{
+		{Repo: "api", Branch: "a", Status: StatusRemoved, Duration: d(2 * time.Second)},
+		{Repo: "api", Branch: "b", Status: StatusFailed, Duration: d(time.Second)},
+		{Repo: "web", Status: StatusSkipped, Duration: d(time.Second)},
+		{Repo: "lib", Branch: "c", Status: StatusPreview},
+	}}
+	got := map[string]*time.Duration{}
+	for _, s := range r.ByRepo() {
+		got[s.Repo] = s.Duration
+	}
+	if got["api"] == nil || *got["api"] != 3*time.Second {
+		t.Errorf("api duration = %v, want the sum, 3s", got["api"])
+	}
+	if got["web"] == nil {
+		t.Error("web has a timed skipped outcome but no duration")
+	}
+	if got["lib"] != nil {
+		t.Errorf("lib has no recorded duration but reports %v", *got["lib"])
+	}
+}
+
+func TestTimed(t *testing.T) {
+	// timed does not branch on status: a skipped or preview outcome still took
+	// the time to decide.
+	if got := timed(func() Outcome { return Outcome{Status: StatusSkipped} }); got.Duration == nil {
+		t.Error("timed() has no duration")
 	}
 }
