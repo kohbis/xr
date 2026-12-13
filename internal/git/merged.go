@@ -22,7 +22,7 @@ func RemoteDefaultRef(ctx context.Context, repoPath, branch string) (string, err
 			return ref, nil
 		}
 	}
-	out, err := RunOutput(ctx, repoPath, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+	out, err := RunOutputOK(ctx, repoPath, []int{1}, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
 	if err != nil {
 		// symbolic-ref --quiet exits with 1 when origin/HEAD is not set.
 		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
@@ -90,7 +90,7 @@ func allCommitsPicked(ctx context.Context, repoPath, branchRef, target string) (
 }
 
 func isAncestor(ctx context.Context, repoPath, commit, target string) (bool, error) {
-	err := Run(ctx, repoPath, "merge-base", "--is-ancestor", commit, target)
+	err := RunOK(ctx, repoPath, []int{1}, "merge-base", "--is-ancestor", commit, target)
 	if err == nil {
 		return true, nil
 	}
@@ -124,7 +124,7 @@ func onFirstParentLine(ctx context.Context, repoPath, commit, target string) (bo
 // top of its merge base with target, and asks `git cherry` whether a commit
 // with the same patch exists on target.
 func squashMerged(ctx context.Context, repoPath, branchRef, target string) (bool, error) {
-	out, err := RunOutput(ctx, repoPath, "merge-base", target, branchRef)
+	out, err := RunOutputOK(ctx, repoPath, []int{1}, "merge-base", target, branchRef)
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
 			return false, nil // unrelated histories

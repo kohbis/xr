@@ -16,6 +16,7 @@ import (
 	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/git"
 	"github.com/kohbis/xr/internal/parallel"
+	"github.com/kohbis/xr/internal/telemetry"
 )
 
 type FileComparison struct {
@@ -109,9 +110,12 @@ func CompareFile(ctx context.Context, cfg *config.Config, wsDir, fileName string
 		took  time.Duration
 	}
 	perRepo := scanRepos(targets, jobs, func(t repoTarget) scan {
+		rctx, span := telemetry.StartRepo(ctx, t.name)
 		start := time.Now()
-		files := compareRepo(ctx, t, fileName)
-		return scan{files: files, took: time.Since(start)}
+		files := compareRepo(rctx, t, fileName)
+		took := time.Since(start)
+		span.EndRepo("ok", nil)
+		return scan{files: files, took: took}
 	})
 
 	var repoFiles []RepoFile
@@ -173,9 +177,10 @@ func SearchPattern(ctx context.Context, cfg *config.Config, wsDir, pattern strin
 	targets := repoTargets(cfg, wsDir, repoFilter)
 
 	results := scanRepos(targets, jobs, func(t repoTarget) PatternResult {
+		rctx, span := telemetry.StartRepo(ctx, t.name)
 		start := time.Now()
 		result := PatternResult{Repo: t.name, Matches: []PatternOccurrence{}}
-		err := walkFiles(ctx, t.path, walkOptions{skipHidden: true}, func(rel, abs string) error {
+		err := walkFiles(rctx, t.path, walkOptions{skipHidden: true}, func(rel, abs string) error {
 			f, err := os.Open(abs)
 			if err != nil {
 				return nil
@@ -202,6 +207,7 @@ func SearchPattern(ctx context.Context, cfg *config.Config, wsDir, pattern strin
 			result.Error = err.Error()
 		}
 		result.Duration = time.Since(start)
+		span.EndRepo(scanStatus(len(result.Matches), err, "matched"), err)
 		return result
 	})
 
@@ -212,10 +218,12 @@ func SearchHistoryResults(ctx context.Context, cfg *config.Config, wsDir, query 
 	targets := repoTargets(cfg, wsDir, repoFilter)
 
 	results := scanRepos(targets, jobs, func(t repoTarget) HistoryResult {
+		rctx, span := telemetry.StartRepo(ctx, t.name)
 		start := time.Now()
-		out, err := git.RunOutput(ctx, t.path, "log", "--all", "--oneline", "--grep="+query)
+		out, err := git.RunOutput(rctx, t.path, "log", "--all", "--oneline", "--grep="+query)
 		took := time.Since(start)
 		if err != nil {
+			span.EndRepo("failed", err)
 			return HistoryResult{
 				Repo:     t.name,
 				Lines:    []string{},
@@ -231,6 +239,7 @@ func SearchHistoryResults(ctx context.Context, cfg *config.Config, wsDir, query 
 				}
 			}
 		}
+		span.EndRepo(scanStatus(len(lines), nil, "ok"), nil)
 		return HistoryResult{Repo: t.name, Lines: lines, Duration: took}
 	})
 
@@ -247,7 +256,8 @@ func GitDiff(ctx context.Context, cfg *config.Config, wsDir string, repoFilter [
 
 	return scanRepos(targets, jobs, func(t repoTarget) GitDiffResult {
 		result := GitDiffResult{Repo: t.name}
-		out, err := git.RunCombinedOutput(ctx, t.path, gitCmd...)
+		rctx, span := telemetry.StartRepo(ctx, t.name)
+		out, err := git.RunCombinedOutputOK(rctx, t.path, []int{1}, gitCmd...)
 		result.Output = string(out)
 		if err != nil {
 			var exitErr *exec.ExitError
@@ -255,8 +265,25 @@ func GitDiff(ctx context.Context, cfg *config.Config, wsDir string, repoFilter [
 				result.Error = fmt.Sprintf("git diff: %v", err)
 			}
 		}
+		if result.Error != "" {
+			span.EndRepo("failed", err)
+		} else {
+			span.EndRepo("ok", nil)
+		}
 		return result
 	})
+}
+
+// scanStatus is a scanned repository's status in --json output. okStatus is
+// the command's word for a repository with matches.
+func scanStatus(matches int, err error, okStatus string) string {
+	switch {
+	case err != nil:
+		return "failed"
+	case matches == 0:
+		return "no_matches"
+	}
+	return okStatus
 }
 
 func DiffFiles(ctx context.Context, file1, file2 RepoFile) (string, error) {
@@ -279,7 +306,9 @@ func DiffFiles(ctx context.Context, file1, file2 RepoFile) (string, error) {
 		fmt.Sprintf("--label=%s:%s", file1.Repo, file1.Path),
 		fmt.Sprintf("--label=%s:%s", file2.Repo, file2.Path),
 		f1Path, f2Path)
-	out, _ := cmd.Output() // diff returns exit code 1 when files differ
+	_, end := telemetry.StartProcess(ctx, cmd, 1)
+	out, err := cmd.Output() // diff returns exit code 1 when files differ
+	end(err)
 
 	return string(out), nil
 }

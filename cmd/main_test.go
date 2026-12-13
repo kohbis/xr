@@ -11,5 +11,10 @@ import (
 // suite was started from (for example inside `git rebase -x` or a hook).
 func TestMain(m *testing.M) {
 	git.UnsetLocalEnv()
-	os.Exit(m.Run())
+	code := m.Run()
+	// xrBin builds the binary once for the trace tests.
+	if buildDir != "" {
+		_ = os.RemoveAll(buildDir)
+	}
+	os.Exit(code)
 }

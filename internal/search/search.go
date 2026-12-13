@@ -16,6 +16,7 @@ import (
 
 	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/parallel"
+	"github.com/kohbis/xr/internal/telemetry"
 )
 
 type Options struct {
@@ -69,7 +70,9 @@ func Search(ctx context.Context, cfg *config.Config, wsDir string, opts Options)
 	}
 	results := parallel.Results(len(targets), opts.Jobs, func(i int) result {
 		start := time.Now()
-		repoMatches, err := searchRepoFunc(ctx, targets[i].name, targets[i].path, opts)
+		rctx, span := telemetry.StartRepo(ctx, targets[i].name)
+		repoMatches, err := searchRepoFunc(rctx, targets[i].name, targets[i].path, opts)
+		span.EndRepo(searchStatus(len(repoMatches), err), err)
 		return result{matches: repoMatches, err: err, took: time.Since(start)}
 	})
 
@@ -173,7 +176,9 @@ func searchWithRipgrep(ctx context.Context, repoName, repoPath string, files []s
 		cmd := exec.Command("rg", append(slices.Clone(base), batch...)...)
 		// Paths are relative, so ripgrep reports them relative too.
 		cmd.Dir = repoPath
+		_, end := telemetry.StartProcess(ctx, cmd, 1) // 1: no match
 		out, err := cmd.Output()
+		end(err)
 		if err != nil {
 			var exitErr *exec.ExitError
 			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
@@ -315,4 +320,15 @@ func searchFile(repoName, rel, filePath string, pattern *regexp.Regexp, contextL
 		}
 	}
 	return matches, nil
+}
+
+// searchStatus is the repository's status in --json output.
+func searchStatus(matches int, err error) string {
+	switch {
+	case err != nil:
+		return "failed"
+	case matches > 0:
+		return "matched"
+	}
+	return "no_matches"
 }

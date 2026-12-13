@@ -193,7 +193,11 @@ func TestNoTracerIsNoop(t *testing.T) {
 	}
 	span.SetAttributes(Int("a", 1))
 	span.End(errors.New("x"))
-	StartProcess(ctx, exec.Command("true"))(nil)
+	if pctx, end := StartProcess(ctx, exec.Command("true")); pctx != ctx {
+		t.Error("StartProcess without tracer must return ctx")
+	} else {
+		end(nil)
+	}
 	if Environ(ctx) != nil {
 		t.Error("Environ without tracer must be nil")
 	}
@@ -263,26 +267,28 @@ func TestStartProcess(t *testing.T) {
 	tests := []struct {
 		name     string
 		cmd      *exec.Cmd
+		ok       []int
 		details  bool
 		wantName string
 		wantExit string // "" = unset
 		wantErr  bool
 	}{
-		{"exit 3", exec.Command("sh", "-c", "exit 3"), false, "sh exit 3", "3", true},
-		{"success", exec.Command("git", "--version"), false, "git", "0", false},
-		{"subcommand skips flags", exec.Command("git", "-c", "x.y=z", "version"), true, "git x.y=z", "0", false},
-		{"never started", exec.Command("/nonexistent/xr-binary", "go"), false, "xr-binary go", "", true},
+		{"exit 3", exec.Command("sh", "-c", "exit 3"), nil, false, "sh", "3", true},
+		{"success", exec.Command("git", "--version"), nil, false, "git", "0", false},
+		{"git -c value is not the subcommand", exec.Command("git", "-c", "core.pager=cat", "version"), nil, true, "git version", "0", false},
+		{"git -C value is not the subcommand", exec.Command("git", "-C", ".", "version"), nil, false, "git version", "0", false},
+		{"long flags skipped", exec.Command("git", "--no-pager", "version"), nil, false, "git version", "0", false},
+		{"never started", exec.Command("/nonexistent/xr-binary", "go"), nil, false, "xr-binary", "", true},
+		{"expected exit code is not an error", exec.Command("sh", "-c", "exit 1"), []int{1}, false, "sh", "1", false},
+		{"other exit code still fails", exec.Command("sh", "-c", "exit 2"), []int{1}, false, "sh", "2", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var c capture
 			srv := newServer(t, 200, &c)
 			ctx, tr := Setup(context.Background(), Config{Endpoint: srv.URL, Details: tt.details})
-			end := StartProcess(ctx, tt.cmd)
+			_, end := StartProcess(ctx, tt.cmd, tt.ok...)
 			err := tt.cmd.Run()
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("run err = %v", err)
-			}
 			end(err)
 			if e := tr.Shutdown(context.Background()); e != nil {
 				t.Fatal(e)
@@ -302,6 +308,59 @@ func TestStartProcess(t *testing.T) {
 				t.Errorf("command_args present = %v, want %v", ok, tt.details)
 			}
 		})
+	}
+}
+
+// A process span's name carries no argument beyond the subcommand of git and gh.
+func TestProcessSpanNameLeaksNoArguments(t *testing.T) {
+	tests := []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"rg", "-e", "PATTERN", "--"}, "rg"},
+		{[]string{"curl", "-H", "Authorization: Bearer x", "https://example.com"}, "curl"},
+		{[]string{"diff", "-u", "--label", "a", "--label", "b", "/tmp/x", "/tmp/y"}, "diff"},
+		{[]string{"sh", "-c", "echo secret"}, "sh"},
+		{[]string{"/usr/bin/env", "TOKEN=x", "cmd"}, "env"},
+		{[]string{"git", "-c", "k=v", "diff"}, "git diff"},
+		{[]string{"git", "-C", "dir", "--git-dir", "g", "--work-tree=w", "log", "--grep=secret"}, "git log"},
+		{[]string{"git", "--no-pager"}, "git"},
+		{[]string{"gh", "pr", "list"}, "gh pr"},
+		{[]string{"gh", "-R", "org/repo", "pr", "list"}, "gh pr"},
+		{[]string{"gh", "--repo", "org/repo", "api", "x"}, "gh api"},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.argv, " "), func(t *testing.T) {
+			var c capture
+			srv := newServer(t, 200, &c)
+			ctx, tr := Setup(context.Background(), Config{Endpoint: srv.URL})
+			_, end := StartProcess(ctx, &exec.Cmd{Path: tt.argv[0], Args: tt.argv})
+			end(nil)
+			if err := tr.Shutdown(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := c.spans[0].Name; got != tt.want {
+				t.Errorf("name = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStartProcessChildContext(t *testing.T) {
+	var c capture
+	srv := newServer(t, 200, &c)
+	ctx, tr := Setup(context.Background(), Config{Endpoint: srv.URL})
+	ctx, repo := Start(ctx, "repo")
+	pctx, end := StartProcess(ctx, exec.Command("sh", "-c", "true"))
+	env := Environ(pctx)
+	end(nil)
+	repo.End(nil)
+	if err := tr.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	proc := byName(t, c.spans, "sh")
+	if len(env) == 0 || !strings.Contains(env[0], "-"+proc.SpanID+"-") {
+		t.Errorf("environ %v should name the process span %s", env, proc.SpanID)
 	}
 }
 
@@ -327,8 +386,8 @@ func TestEnviron(t *testing.T) {
 		t.Error("no trace yet: want nil")
 	}
 	ctx, _ = Start(ctx, "x")
-	if got := Environ(ctx); len(got) != 1 {
-		t.Errorf("no tracestate: %v", got)
+	if got := Environ(ctx); len(got) != 2 || got[1] != "TRACESTATE=" {
+		t.Errorf("no tracestate must still clear an inherited one: %v", got)
 	}
 }
 
@@ -359,5 +418,37 @@ func TestConcurrentSpans(t *testing.T) {
 	}
 	if want := 1 + 32 + 320; len(c.spans) != want {
 		t.Errorf("spans = %d, want %d", len(c.spans), want)
+	}
+}
+
+func TestSetupHonorsSampledFlag(t *testing.T) {
+	const unsampled = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00"
+	for _, tt := range []struct {
+		tp      string
+		sampled bool
+	}{{validTP, true}, {unsampled, false}, {"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-02", false}, {"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-03", true}} {
+		parent, ok := parseTraceparent(tt.tp)
+		if !ok {
+			t.Fatal("bad fixture")
+		}
+		ctx, tr := Setup(context.Background(), Config{Endpoint: "http://h", Parent: parent})
+		if (tr != nil) != tt.sampled {
+			t.Errorf("%s: tracer = %v, want recording %v", tt.tp, tr != nil, tt.sampled)
+		}
+		if !tt.sampled {
+			if _, s := Start(ctx, "x"); s != nil || Environ(ctx) != nil {
+				t.Errorf("%s: unsampled parent must record and forward nothing", tt.tp)
+			}
+		}
+	}
+}
+
+func TestEnvironForwardsCallerFlags(t *testing.T) {
+	parent, _ := parseTraceparent("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-03")
+	ctx, _ := Setup(context.Background(), Config{Endpoint: "http://h", Parent: parent})
+	ctx, _ = Start(ctx, "x")
+	got := Environ(ctx)
+	if len(got) != 2 || !strings.HasSuffix(got[0], "-03") {
+		t.Errorf("environ = %v, want flags 03 forwarded", got)
 	}
 }

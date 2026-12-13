@@ -23,7 +23,7 @@ func CurrentBranch(ctx context.Context, repoPath string) (string, error) {
 }
 
 func RemoteURL(ctx context.Context, repoPath string) (string, error) {
-	out, err := RunOutput(ctx, repoPath, "remote", "get-url", "origin")
+	out, err := RunOutputOK(ctx, repoPath, []int{2}, "remote", "get-url", "origin") // 2: no such remote
 	if err != nil {
 		return "", err
 	}
@@ -39,7 +39,7 @@ func ShortCommit(ctx context.Context, repoPath string) (string, error) {
 }
 
 func CheckIgnore(ctx context.Context, repoPath string, path string) (bool, error) {
-	err := Run(ctx, repoPath, "check-ignore", "-q", "--", path)
+	err := RunOK(ctx, repoPath, []int{1}, "check-ignore", "-q", "--", path)
 	if err == nil {
 		return true, nil
 	}

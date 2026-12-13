@@ -137,7 +137,7 @@ func WorktreePrune(ctx context.Context, repoPath string, dryRun bool) (string, e
 
 // RefExists reports whether ref resolves in the repository at repoPath.
 func RefExists(ctx context.Context, repoPath, ref string) (bool, error) {
-	err := Run(ctx, repoPath, "rev-parse", "--verify", "--quiet", ref)
+	err := RunOK(ctx, repoPath, []int{1}, "rev-parse", "--verify", "--quiet", ref)
 	if err == nil {
 		return true, nil
 	}

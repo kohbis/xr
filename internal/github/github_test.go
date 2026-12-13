@@ -13,7 +13,7 @@ func stubGH(t *testing.T, fn func(args ...string) ([]byte, error)) {
 	t.Helper()
 	original := run
 	t.Cleanup(func() { run = original })
-	run = func(_ context.Context, args ...string) ([]byte, error) { return fn(args...) }
+	run = func(_ context.Context, _ []int, args ...string) ([]byte, error) { return fn(args...) }
 }
 
 func TestParseRemote(t *testing.T) {
@@ -157,7 +157,7 @@ func TestAvailable_Disabled(t *testing.T) {
 
 func TestRunGH_Disabled(t *testing.T) {
 	t.Setenv(DisableEnv, "1")
-	if _, err := runGH(t.Context(), "--version"); !errors.Is(err, ErrDisabled) {
+	if _, err := runGH(t.Context(), nil, "--version"); !errors.Is(err, ErrDisabled) {
 		t.Errorf("runGH() while disabled = %v, want ErrDisabled", err)
 	}
 }

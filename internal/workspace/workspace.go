@@ -14,6 +14,7 @@ import (
 	"github.com/kohbis/xr/internal/output"
 	"github.com/kohbis/xr/internal/parallel"
 	"github.com/kohbis/xr/internal/pathsafe"
+	"github.com/kohbis/xr/internal/telemetry"
 )
 
 type Workspace struct {
@@ -468,8 +469,10 @@ func (w *Workspace) Sync(ctx context.Context, repoNames []string, opts SyncOptio
 		func(i int, out, errW io.Writer) {
 			p := output.NewSyncPrinter(out, errW)
 			start := time.Now()
-			skipped, missing, err := w.syncRepo(ctx, targets[i], wsDir, opts, p)
+			rctx, span := telemetry.StartRepo(ctx, targets[i].Name)
+			skipped, missing, err := w.syncRepo(rctx, targets[i], wsDir, opts, p)
 			outcomes[i] = syncOutcome(targets[i], skipped, err, p.Events())
+			span.EndRepo(outcomes[i].Status, err)
 			if !missing {
 				d := time.Since(start)
 				outcomes[i].Duration = &d

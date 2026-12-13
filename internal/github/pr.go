@@ -58,7 +58,7 @@ type ghStatus struct {
 // is branch of repo itself, in any state, or nil when there is none. Pull
 // requests from forks that happen to use the same branch name are ignored.
 func LatestPullRequest(ctx context.Context, repo Repo, branch string) (*PullRequest, error) {
-	out, err := run(ctx, "pr", "list",
+	out, err := run(ctx, nil, "pr", "list",
 		"--repo", repo.String(),
 		"--head", branch,
 		"--state", "all",

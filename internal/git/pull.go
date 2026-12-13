@@ -29,7 +29,7 @@ func ContainedInPullHead(ctx context.Context, repoPath, commit string, number in
 
 // commitExists reports whether sha names a commit in the repository.
 func commitExists(ctx context.Context, repoPath, sha string) (bool, error) {
-	err := Run(ctx, repoPath, "cat-file", "-e", sha+"^{commit}")
+	err := RunOK(ctx, repoPath, []int{1, 128}, "cat-file", "-e", sha+"^{commit}")
 	if err == nil {
 		return true, nil
 	}

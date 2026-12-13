@@ -25,6 +25,7 @@ import (
 	"github.com/kohbis/xr/internal/git"
 	"github.com/kohbis/xr/internal/github"
 	"github.com/kohbis/xr/internal/pathsafe"
+	"github.com/kohbis/xr/internal/telemetry"
 )
 
 // Manager performs worktree operations across the repositories of a workspace.
@@ -294,7 +295,11 @@ func (m *Manager) AttachPullRequests(ctx context.Context, entries []Entry) error
 			e.PRError = "repository not available in workspace"
 			continue
 		}
-		pr, err := find(ctx, dir, e.Branch)
+		var pr *github.PullRequest
+		err := inRepo(ctx, e.Repo, e.Branch, func(ctx context.Context) (err error) {
+			pr, err = find(ctx, dir, e.Branch)
+			return err
+		})
 		if err != nil {
 			e.PRError = err.Error()
 			continue
@@ -349,11 +354,40 @@ type Outcome struct {
 	Duration *time.Duration `json:"-"`
 }
 
-// timed runs work and records how long it took on the outcome it returns. A
-// skipped or preview outcome still took the time to decide.
-func timed(work func() Outcome) Outcome {
+// inRepo runs work in a `repo <name>` span, so the git and gh processes it
+// starts are attributed to that repository. It is for work that has no single
+// outcome per repository (checking each entry of a prune), where timed does
+// not fit, so a repository can have one such span per entry; branch, when set,
+// tells them apart.
+func inRepo(ctx context.Context, repo, branch string, work func(ctx context.Context) error) error {
+	ctx, span := telemetry.StartRepo(ctx, repo)
+	if branch != "" {
+		span.SetAttributes(telemetry.String("xr.worktree.branch", branch))
+	}
+	err := work(ctx)
+	status := "ok"
+	if err != nil {
+		status = "failed"
+	}
+	span.EndRepo(status, err)
+	return err
+}
+
+// timed runs work for one repository inside its span, and records how long it
+// took on the outcome it returns. A skipped or preview outcome still took the
+// time to decide.
+func timed(ctx context.Context, repo string, work func(ctx context.Context) Outcome) Outcome {
+	ctx, span := telemetry.StartRepo(ctx, repo)
 	start := time.Now()
-	o := work()
+	o := work(ctx)
+	if o.Branch != "" {
+		span.SetAttributes(telemetry.String("xr.worktree.branch", o.Branch))
+	}
+	var err error
+	if o.Status == StatusFailed {
+		err = errors.New(o.Detail)
+	}
+	span.EndRepo(o.Status, err)
 	d := time.Since(start)
 	o.Duration = &d
 	return o
@@ -484,7 +518,7 @@ func (m *Manager) Add(ctx context.Context, branch string, repos []config.Reposit
 
 	result := &Result{}
 	for _, repo := range repos {
-		result.Outcomes = append(result.Outcomes, timed(func() Outcome { return m.addOne(ctx, branch, repo, opts) }))
+		result.Outcomes = append(result.Outcomes, timed(ctx, repo.Name, func(ctx context.Context) Outcome { return m.addOne(ctx, branch, repo, opts) }))
 	}
 	return result, nil
 }
@@ -605,7 +639,7 @@ func (m *Manager) Remove(ctx context.Context, entries []Entry, opts RemoveOption
 
 	result := &Result{}
 	for _, entry := range entries {
-		result.Outcomes = append(result.Outcomes, timed(func() Outcome { return m.removeOne(ctx, entry, dirByRepo, opts) }))
+		result.Outcomes = append(result.Outcomes, timed(ctx, entry.Repo, func(ctx context.Context) Outcome { return m.removeOne(ctx, entry, dirByRepo, opts) }))
 	}
 	return result, nil
 }
@@ -657,7 +691,7 @@ func (m *Manager) DeleteBranches(ctx context.Context, entries []Entry, dryRun bo
 
 	result := &Result{}
 	for _, entry := range entries {
-		result.Outcomes = append(result.Outcomes, timed(func() Outcome {
+		result.Outcomes = append(result.Outcomes, timed(ctx, entry.Repo, func(ctx context.Context) Outcome {
 			outcome := Outcome{Repo: entry.Repo, Branch: entry.Branch}
 			dir, ok := dirByRepo[entry.Repo]
 			switch {
@@ -686,7 +720,7 @@ func (m *Manager) DeleteBranches(ctx context.Context, entries []Entry, dryRun bo
 func (m *Manager) Prune(ctx context.Context, repos []config.Repository, dryRun bool) (*Result, error) {
 	result := &Result{}
 	for _, repo := range repos {
-		result.Outcomes = append(result.Outcomes, timed(func() Outcome { return m.pruneOne(ctx, repo, dryRun) }))
+		result.Outcomes = append(result.Outcomes, timed(ctx, repo.Name, func(ctx context.Context) Outcome { return m.pruneOne(ctx, repo, dryRun) }))
 	}
 	return result, nil
 }
@@ -827,7 +861,11 @@ func (m *Manager) mergedEntries(ctx context.Context, entries []Entry) (merged []
 		if !ok {
 			continue
 		}
-		target, err := git.RemoteDefaultRef(ctx, dir, repo.Branch)
+		var target string
+		err := inRepo(ctx, repo.Name, "", func(ctx context.Context) (err error) {
+			target, err = git.RemoteDefaultRef(ctx, dir, repo.Branch)
+			return err
+		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("resolving default branch of %s: %w", repo.Name, err)
 		}
@@ -850,7 +888,11 @@ func (m *Manager) mergedEntries(ctx context.Context, entries []Entry) (merged []
 		if !ok || strings.TrimPrefix(target, "refs/remotes/origin/") == entry.Branch {
 			continue
 		}
-		isMerged, err := git.BranchMerged(ctx, dirByRepo[entry.Repo], entry.Branch, target)
+		var isMerged bool
+		err := inRepo(ctx, entry.Repo, entry.Branch, func(ctx context.Context) (err error) {
+			isMerged, err = git.BranchMerged(ctx, dirByRepo[entry.Repo], entry.Branch, target)
+			return err
+		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("checking whether %s/%s is merged: %w", entry.Repo, entry.Branch, err)
 		}
@@ -897,7 +939,11 @@ func (m *Manager) pullRequestFinished(ctx context.Context, entries []Entry, stat
 		if e.PR == nil || !slices.Contains(states, e.PR.State) {
 			continue
 		}
-		contained, err := git.ContainedInPullHead(ctx, dirByRepo[e.Repo], e.Head, e.PR.Number, e.PR.Head)
+		var contained bool
+		err := inRepo(ctx, e.Repo, e.Branch, func(ctx context.Context) (err error) {
+			contained, err = git.ContainedInPullHead(ctx, dirByRepo[e.Repo], e.Head, e.PR.Number, e.PR.Head)
+			return err
+		})
 		if err != nil {
 			skip(e.Repo, fmt.Sprintf("pull request #%d head not available: %v", e.PR.Number, err))
 			continue

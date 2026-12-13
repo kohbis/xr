@@ -20,6 +20,7 @@ import (
 	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/output"
 	"github.com/kohbis/xr/internal/parallel"
+	"github.com/kohbis/xr/internal/telemetry"
 )
 
 // Options configures Run.
@@ -65,6 +66,31 @@ type RepoRun struct {
 	Duration *time.Duration `json:"-"`
 }
 
+// Status is the repository's status in --json output: ok, skipped (missing),
+// cancelled or failed.
+func (r RepoRun) Status() string {
+	switch {
+	case r.Missing:
+		return "skipped"
+	case r.Cancelled:
+		return "cancelled"
+	case r.Failed():
+		return "failed"
+	}
+	return "ok"
+}
+
+// err describes a failed run for tracing, and is nil for any other.
+func (r RepoRun) err() error {
+	switch {
+	case !r.Failed():
+		return nil
+	case r.Error != "":
+		return errors.New(r.Error)
+	}
+	return fmt.Errorf("exit status %d", r.ExitCode)
+}
+
 // Failed reports whether the command ran and did not succeed. A missing or
 // cancelled repository did not run, so it is not a failure.
 func (r RepoRun) Failed() bool {
@@ -96,7 +122,9 @@ func Run(ctx context.Context, cfg *config.Config, wsDir string, args []string, o
 				runs[i] = cancelledRun(targets[i], opts, out)
 				return
 			}
-			runs[i] = runRepo(ctx, targets[i], wsDir, args, opts, out, errW)
+			rctx, span := telemetry.StartRepo(ctx, targets[i].Name)
+			runs[i] = runRepo(rctx, targets[i], wsDir, args, opts, out, errW)
+			span.EndRepo(runs[i].Status(), runs[i].err())
 			if opts.FailFast && runs[i].Failed() {
 				stop.Store(true)
 			}
@@ -161,11 +189,14 @@ func runRepo(ctx context.Context, repo config.Repository, wsDir string, args []s
 		"XR_REPO_NAME="+repo.Name,
 		"XR_REPO_PATH="+dir,
 	)
-
+	// The command's own spans nest under its process span.
+	pctx, end := telemetry.StartProcess(ctx, c)
+	c.Env = append(c.Env, telemetry.Environ(pctx)...)
 	start := time.Now()
 	err := c.Run()
 	took := time.Since(start)
 	run.Duration = &took
+	end(err)
 	if opts.Quiet {
 		run.Stdout = outBuf.String()
 		run.Stderr = errBuf.String()

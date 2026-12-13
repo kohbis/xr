@@ -40,10 +40,15 @@ func Int(k string, v int64) Attr { return Attr{Key: k, kind: kindInt, i: v} }
 // Bool returns a boolean attribute.
 func Bool(k string, v bool) Attr { return Attr{Key: k, kind: kindBool, b: v} }
 
+// flagSampled is the W3C trace-flags bit that asks for the trace to be recorded.
+const flagSampled = 0x01
+
 // SpanContext identifies a span within a trace. The zero value means none.
+// Flags are the W3C trace-flags byte, forwarded unchanged to child processes.
 type SpanContext struct {
 	TraceID [16]byte
 	SpanID  [8]byte
+	Flags   byte
 }
 
 // IsValid reports whether both ids are non-zero.
@@ -204,19 +209,27 @@ func parsePairs(s string) [][2]string {
 	return out
 }
 
-// parseTraceparent parses a W3C version 00 traceparent header.
+// parseTraceparent parses a W3C traceparent header. Version 00 must be exactly
+// 55 characters; a later version may carry more fields after the flags, which
+// are ignored, as the specification asks for forward compatibility. Version ff
+// is invalid.
 func parseTraceparent(s string) (SpanContext, bool) {
 	var sc SpanContext
-	if len(s) != 55 || s[:3] != "00-" || s[35] != '-' || s[52] != '-' {
+	var version [1]byte
+	if len(s) < 55 || s[2] != '-' || s[35] != '-' || s[52] != '-' || !decodeHex(version[:], s[:2]) || version[0] == 0xff {
+		return sc, false
+	}
+	if version[0] == 0 && len(s) != 55 || len(s) > 55 && s[55] != '-' {
 		return sc, false
 	}
 	if !decodeHex(sc.TraceID[:], s[3:35]) || !decodeHex(sc.SpanID[:], s[36:52]) {
 		return sc, false
 	}
 	var flags [1]byte
-	if !decodeHex(flags[:], s[53:]) || !sc.IsValid() {
+	if !decodeHex(flags[:], s[53:55]) || !sc.IsValid() {
 		return SpanContext{}, false
 	}
+	sc.Flags = flags[0]
 	return sc, true
 }
 

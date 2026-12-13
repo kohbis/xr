@@ -36,7 +36,7 @@ type ghRepo struct {
 // repositories and forks are left out. truncated reports that the listing
 // stopped at its limit.
 func ListRepos(ctx context.Context, owner string) (repos []RemoteRepo, truncated bool, err error) {
-	out, err := run(ctx, "repo", "list", owner,
+	out, err := run(ctx, nil, "repo", "list", owner,
 		"--limit", strconv.Itoa(listLimit),
 		"--no-archived", "--source",
 		"--json", "name,url,sshUrl,defaultBranchRef")

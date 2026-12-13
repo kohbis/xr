@@ -20,6 +20,7 @@ import (
 	"sync"
 
 	"github.com/kohbis/xr/internal/git"
+	"github.com/kohbis/xr/internal/telemetry"
 )
 
 // ErrNotInstalled is returned when gh is not on PATH.
@@ -42,14 +43,19 @@ var (
 	run      = runGH
 )
 
-func runGH(ctx context.Context, args ...string) ([]byte, error) {
+// runGH runs gh. An exit code in ok is an answer (gh auth token exits 1 when
+// logged out), so a trace does not mark its span as an error; the error is still
+// returned.
+func runGH(ctx context.Context, ok []int, args ...string) ([]byte, error) {
 	if Disabled() {
 		return nil, ErrDisabled
 	}
 	cmd := exec.Command("gh", args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	_, end := telemetry.StartProcess(ctx, cmd, ok...)
 	out, err := cmd.Output()
+	end(err)
 	if err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return nil, fmt.Errorf("gh %s: %s", args[0], msg)
@@ -94,7 +100,7 @@ func DefaultHost() string {
 // from GH_TOKEN / GH_ENTERPRISE_TOKEN. It only reads local state, so it does
 // not reach the network.
 func LoggedIn(ctx context.Context, host string) bool {
-	_, err := run(ctx, "auth", "token", "--hostname", host)
+	_, err := run(ctx, []int{1}, "auth", "token", "--hostname", host)
 	return err == nil
 }
 
@@ -159,7 +165,7 @@ func isGitHubHost(ctx context.Context, host string) bool {
 	if known, ok := hostCache[host]; ok {
 		return known
 	}
-	_, err := run(ctx, "auth", "token", "--hostname", host)
+	_, err := run(ctx, []int{1}, "auth", "token", "--hostname", host)
 	hostCache[host] = err == nil
 	return err == nil
 }

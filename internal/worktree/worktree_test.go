@@ -1180,7 +1180,7 @@ func TestResultByRepoDuration(t *testing.T) {
 func TestTimed(t *testing.T) {
 	// timed does not branch on status: a skipped or preview outcome still took
 	// the time to decide.
-	if got := timed(func() Outcome { return Outcome{Status: StatusSkipped} }); got.Duration == nil {
+	if got := timed(t.Context(), "api", func(context.Context) Outcome { return Outcome{Status: StatusSkipped} }); got.Duration == nil {
 		t.Error("timed() has no duration")
 	}
 }

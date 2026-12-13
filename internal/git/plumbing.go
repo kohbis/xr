@@ -28,7 +28,7 @@ func gitCurrentBranch(ctx context.Context, repoPath string) (string, error) {
 }
 
 func gitUpstreamMark(ctx context.Context, repoPath string) (string, error) {
-	if err := Run(ctx, repoPath, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err != nil {
+	if err := RunOK(ctx, repoPath, []int{128}, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 128 {
 			return "", nil
 		}
