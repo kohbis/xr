@@ -33,6 +33,9 @@ unchanged. Use an explicit shell for pipelines or globbing:
   xr exec -- bash -c 'go build ./... 2>&1 | tail -5'
 
 Each repository runs with XR_REPO_NAME and XR_REPO_PATH set in the environment.
+Git's repository-local variables (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...)
+are not passed on, so each command sees its own repository even when xr was
+started from a git hook or 'git rebase -x'.
 Repositories missing from the workspace are skipped, not failed.
 
 --worktree runs the command in worktrees instead of the workspace checkouts:

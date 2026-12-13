@@ -8,6 +8,7 @@ import (
 	"github.com/kohbis/xr/cmd/repo"
 	"github.com/kohbis/xr/cmd/worktree"
 	"github.com/kohbis/xr/internal/exitcode"
+	"github.com/kohbis/xr/internal/git"
 	"github.com/kohbis/xr/internal/output"
 	"github.com/kohbis/xr/internal/shellcomp"
 	"github.com/spf13/cobra"
@@ -37,10 +38,7 @@ Environment:
 }
 
 func Execute() {
-	// Every subcommand is registered by now: package init functions run before
-	// main, and cobra adds its own completion command in InitDefaultCompletionCmd.
-	shellcomp.OfferFlags(rootCmd)
-	if err := rootCmd.Execute(); err != nil {
+	if err := execute(); err != nil {
 		// The command already reported the failure in its own output.
 		if code, ok := exitcode.From(err); ok {
 			os.Exit(code)
@@ -48,6 +46,15 @@ func Execute() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func execute() error {
+	// Before anything starts git or a child process, including completion.
+	git.UnsetLocalEnv()
+	// Every subcommand is registered by now: package init functions run before
+	// main, and cobra adds its own completion command in InitDefaultCompletionCmd.
+	shellcomp.OfferFlags(rootCmd)
+	return rootCmd.Execute()
 }
 
 // SetVersion sets rootCmd.Version for Cobra's --version / -v (see spf13/cobra Command.Version).

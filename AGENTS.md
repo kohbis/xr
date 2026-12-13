@@ -78,6 +78,7 @@ All four must pass before merging.
 - `internal/` packages are independent and do not import each other, except for the shared ones: `config`, `git`, `github` and `pathsafe` may be imported anywhere (git wraps the git binary and github the gh binary, so nothing else shells out to them directly; `pathsafe` holds the one check that a derived path stays inside its directory), `output` is imported by the packages that render long-running progress (`runner`, `workspace`), and `parallel` by the ones that implement `--jobs` (`diff`, `runner`, `search`, `workspace`) — none of them as a general utility grab-bag.
 - New commands go in `cmd/`; new logic goes in `internal/`.
 - For git interactions in internal packages, prefer `internal/git` helpers over direct `exec.Command("git", ...)`.
+- `xr` unsets git's repository-local variables (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, ...) once at startup (`git.UnsetLocalEnv`, called from `cmd.execute`): exported by a git hook or `git rebase -x`, they would make every repository resolve to the one they name. Do not scrub per subprocess. Test packages that shell out to git call `git.UnsetLocalEnv()` from `TestMain`. The config-passing variables (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`, `GIT_CONFIG_PARAMETERS`) are kept.
 
 ### Adding a new command
 
