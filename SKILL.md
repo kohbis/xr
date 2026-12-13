@@ -99,7 +99,7 @@ A task is a branch name shared by the repositories it touches; xr stores nothing
 
 Prefer `--json` when the next step reads the result. `--no-color` keeps logs free of ANSI sequences. `xr repo sync --json` also disables prompts.
 
-Every `--json` output has the same top-level keys: `command`, `summary` (counts), `repos` (one `name` and `status` per repository, plus `error` when it has one and per-repository counts in `metrics` when the command has them) and `data` (the command's own payload). `xr repo list --json` looks like this:
+Every `--json` output has the same top-level keys: `command`, `summary` (counts), `repos` (one `name` and `status` per repository, plus `error` when it has one and per-repository counts in `metrics` when the command has them), `data` (the command's own payload) and `duration_ms`. `xr repo list --json` looks like this:
 
 ```json
 {
@@ -114,10 +114,13 @@ Every `--json` output has the same top-level keys: `command`, `summary` (counts)
       { "name": "api", "type": "symlink", "tags": "backend", "branch": "main", "current": "main", "status": " ", "path": "api", "source": "repos-src/api" },
       { "name": "web", "type": "clone", "tags": "", "branch": "main", "current": "-", "status": "!", "path": "web", "source": "git@example.com:org/web.git" }
     ]
-  }
+  },
+  "duration_ms": 12
 }
 ```
 
+- `duration_ms` at the top level is the wall time of the whole command in milliseconds. `repos[].duration_ms` is the milliseconds xr spent working on that repository (under `--jobs`, its own wall time, not the command's), so it shows which repository made a command slow. It is the time xr spent on that repository's own step, and absent when there was no such step: the repository is missing from the workspace, was cancelled before it started (`exec --fail-fast`), or, for `worktree prune` and `branch prune`, was only judged by the finished check, whose time (including any `gh` lookups) is in the top-level `duration_ms`. `worktree` and `branch` commands report a repository that is not available in the workspace as a failed outcome with a duration. `repo list`, `doctor`, `worktree list` and `repo import` report none per repository. A run under a millisecond reports `0`.
+- `xr search --json` lists every searched repository in `repos[]`, in configuration order, with status `matched`, `no_matches` (`metrics.matches` is `0`) or `failed`.
 - Read a repository's state from `repos[].status` (`ok`, `missing` or `failed`). `data.rows[].status` is the marker printed in the table.
 - `data.rows[].path` is the `path` from `repos.yaml`, relative to the workspace directory. It is not an absolute path. `XR_REPO_PATH` in `xr exec` is the absolute path.
 - `data.rows[].tags` is one comma-separated string.
