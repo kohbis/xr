@@ -59,7 +59,7 @@ func jsonResult(command string, result *wt.Result) output.CommandResult {
 	summaries := result.ByRepo()
 	repos := make([]output.RepoResult, 0, len(summaries))
 	for _, s := range summaries {
-		repos = append(repos, output.RepoResult{Name: s.Repo, Status: s.Status, Error: s.Error, Metrics: s.Counts})
+		repos = append(repos, output.RepoResult{Name: s.Repo, Status: s.Status, Error: s.Error, Metrics: s.Counts, DurationMS: output.MillisOf(s.Duration)})
 	}
 	return output.CommandResult{
 		Command: command,
