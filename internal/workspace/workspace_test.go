@@ -910,6 +910,12 @@ func TestSyncConcurrent_OutputMatchesSequential(t *testing.T) {
 	if got, want := syncLines(parOut), syncLines(seqOut); got != want {
 		t.Errorf("concurrent output differs from sequential\n--- sequential ---\n%s\n--- concurrent ---\n%s", want, got)
 	}
+	// Wall times differ between runs by nature; the rest must be identical.
+	for _, r := range []*SyncResult{&parResult, &seqResult} {
+		for i := range r.Repos {
+			r.Repos[i].Duration = nil
+		}
+	}
 	if !reflect.DeepEqual(parResult, seqResult) {
 		t.Errorf("concurrent result = %+v, sequential = %+v", parResult, seqResult)
 	}
@@ -1481,5 +1487,41 @@ func TestRemove_StillRemovesASymlinkRepository(t *testing.T) {
 	}
 	if _, err := os.Stat(target); err != nil {
 		t.Errorf("Remove() followed the symlink and deleted its target %s", target)
+	}
+}
+
+func TestSync_DurationAbsentOnlyForMissing(t *testing.T) {
+	root := t.TempDir()
+	reposDir := filepath.Join(root, "repos")
+	target := filepath.Join(root, "src")
+	if err := os.MkdirAll(target, 0755); err != nil { // not a git repository: skipped after looking
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(reposDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(reposDir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		Workspace: "./repos",
+		Repositories: []config.Repository{
+			{Name: "linked", Path: "linked", Type: config.RepoTypeSymlink, Source: target},
+			{Name: "absent", Path: "absent", Type: config.RepoTypeClone, Source: "https://example.invalid/absent.git"},
+		},
+	}
+	result, err := New(root, cfg).Sync(nil, SyncOptions{Quiet: true})
+	if err != nil {
+		t.Fatalf("Sync() error = %v", err)
+	}
+	byName := map[string]SyncOutcome{}
+	for _, o := range result.Repos {
+		byName[o.Name] = o
+	}
+	if o := byName["linked"]; o.Status != SyncStatusSkipped || o.Duration == nil {
+		t.Errorf("linked = %+v, want a skipped outcome that still has a duration", o)
+	}
+	if o := byName["absent"]; o.Status != SyncStatusSkipped || o.Duration != nil {
+		t.Errorf("absent = %+v, want a skipped outcome without a duration", o)
 	}
 }

@@ -2,6 +2,7 @@ package repo
 
 import (
 	"testing"
+	"time"
 
 	"github.com/kohbis/xr/internal/exitcode"
 	"github.com/kohbis/xr/internal/workspace"
@@ -87,5 +88,23 @@ func TestSyncExitCode(t *testing.T) {
 				t.Error("cobra would print an error and usage on top of the summary")
 			}
 		})
+	}
+}
+
+func TestSyncResultJSONDuration(t *testing.T) {
+	d := func(v time.Duration) *time.Duration { return &v }
+	result := &workspace.SyncResult{Repos: []workspace.SyncOutcome{
+		{Name: "synced", Status: workspace.SyncStatusSynced, Duration: d(300 * time.Microsecond)},
+		{Name: "failed", Status: workspace.SyncStatusFailed, Detail: "boom", Duration: d(time.Second)},
+		{Name: "dirty", Status: workspace.SyncStatusSkipped, Detail: "dirty; skipped", Duration: d(time.Millisecond)},
+		{Name: "missing", Status: workspace.SyncStatusSkipped, Detail: "missing"},
+	}}
+
+	got := syncResultJSON(result, false).Repos
+	want := map[string]bool{"synced": true, "failed": true, "dirty": true, "missing": false}
+	for _, r := range got {
+		if (r.DurationMS != nil) != want[r.Name] {
+			t.Errorf("%s: duration_ms present = %v, want %v", r.Name, r.DurationMS != nil, want[r.Name])
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/git"
@@ -418,6 +419,12 @@ type SyncOutcome struct {
 	// Steps are the progress lines the repository produced, in order, so a
 	// machine-readable report carries the same information as the terminal.
 	Steps []output.SyncEvent `json:"steps"`
+	// Duration is the wall time spent syncing the repository, including any
+	// prompt wait. It is reported as duration_ms on the
+	// repository's entry, not in data. It is nil only for a repository that is
+	// missing from the workspace, which xr did nothing for; a skipped
+	// repository (dirty, declined, preview, no branch) still did work.
+	Duration *time.Duration `json:"-"`
 }
 
 // SyncResult holds the outcome of a Sync operation.
@@ -459,8 +466,13 @@ func (w *Workspace) Sync(repoNames []string, opts SyncOptions) (*SyncResult, err
 	parallel.Run(len(targets), w.syncJobs(opts, len(targets)), stdout, stderr,
 		func(i int, out, errW io.Writer) {
 			p := output.NewSyncPrinter(out, errW)
-			skipped, err := w.syncRepo(targets[i], wsDir, opts, p)
+			start := time.Now()
+			skipped, missing, err := w.syncRepo(targets[i], wsDir, opts, p)
 			outcomes[i] = syncOutcome(targets[i], skipped, err, p.Events())
+			if !missing {
+				d := time.Since(start)
+				outcomes[i].Duration = &d
+			}
 		})
 
 	result := &SyncResult{}
@@ -504,103 +516,94 @@ func (w *Workspace) syncJobs(opts SyncOptions, n int) int {
 }
 
 // syncRepo syncs one repository, reporting failures through p. It returns
-// whether the repository was skipped along with any error, both already
-// reflected in the printed output.
-func (w *Workspace) syncRepo(repo config.Repository, wsDir string, opts SyncOptions, p *output.SyncPrinter) (bool, error) {
+// whether the repository was skipped, whether it was skipped because it is
+// missing from the workspace (xr did nothing for it), and any error, all
+// already reflected in the printed output.
+func (w *Workspace) syncRepo(repo config.Repository, wsDir string, opts SyncOptions, p *output.SyncPrinter) (skipped, missing bool, err error) {
 	destPath := filepath.Join(wsDir, repo.Path)
 
-	var skipped bool
-	var err error
 	if repo.IsSymlink() {
-		skipped, err = w.syncSymlink(repo, destPath, opts, p)
+		skipped, missing, err = w.syncSymlink(repo, destPath, opts, p)
 	} else {
-		skipped, err = w.syncClone(repo, destPath, opts, p)
+		skipped, missing, err = w.syncClone(repo, destPath, opts, p)
 	}
 	if err != nil {
 		p.Fail(fmt.Sprintf("%v", err))
 	}
-	return skipped, err
+	return skipped, missing, err
 }
 
-func (w *Workspace) syncSymlink(repo config.Repository, destPath string, opts SyncOptions, p *output.SyncPrinter) (bool, error) {
+func (w *Workspace) syncSymlink(repo config.Repository, destPath string, opts SyncOptions, p *output.SyncPrinter) (bool, bool, error) {
 	p.Header(repo.Name, "symlink")
 
 	info, err := os.Lstat(destPath)
 	switch {
 	case err != nil && !opts.CloneMissing:
 		p.Skip("missing (use --clone-missing or run 'xr init')")
-		return true, nil
+		return true, true, nil
 	case err != nil && opts.DryRun:
 		p.Action(fmt.Sprintf("preview: would link to %s", expandTilde(repo.Source)))
 		p.Skip("preview")
-		return true, nil
+		return true, false, nil
 	case err != nil:
 		p.Action(fmt.Sprintf("linking to %s", expandTilde(repo.Source)))
 		if err := createSymlink(repo, destPath); err != nil {
-			return false, err
+			return false, false, err
 		}
 		p.OK("symlink created")
 	default:
 		if info.Mode()&os.ModeSymlink == 0 {
-			return false, fmt.Errorf("%s exists but is not a symlink", destPath)
+			return false, false, fmt.Errorf("%s exists but is not a symlink", destPath)
 		}
 	}
 
 	// Resolve symlink target to operate on the actual directory
 	realPath, err := filepath.EvalSymlinks(destPath)
 	if err != nil {
-		return false, fmt.Errorf("resolving symlink: %w", err)
+		return false, false, fmt.Errorf("resolving symlink: %w", err)
 	}
 
 	// Check if the target is a git repository
 	if _, err := os.Stat(filepath.Join(realPath, ".git")); os.IsNotExist(err) {
 		p.Skip("not a git repository")
-		return true, nil
+		return true, false, nil
 	}
 
 	// No branch configured — nothing to sync
 	if repo.Branch == "" && !opts.Fetch && !opts.Pull {
 		p.Skip("no branch configured")
-		return true, nil
+		return true, false, nil
 	}
 
 	skipped, err := w.syncGitRepo(repo, realPath, opts, p)
-	if err != nil {
-		return false, err
-	}
-
-	return skipped, nil
+	return skipped, false, err
 }
 
-func (w *Workspace) syncClone(repo config.Repository, destPath string, opts SyncOptions, p *output.SyncPrinter) (bool, error) {
+func (w *Workspace) syncClone(repo config.Repository, destPath string, opts SyncOptions, p *output.SyncPrinter) (bool, bool, error) {
 	p.Header(repo.Name, "clone")
 
 	if _, err := os.Stat(destPath); os.IsNotExist(err) {
 		if !opts.CloneMissing {
 			p.Skip("missing (use --clone-missing or run 'xr init')")
-			return true, nil
+			return true, true, nil
 		}
 		if opts.DryRun {
 			p.Action(fmt.Sprintf("preview: would clone %s", repo.Source))
 			p.Skip("preview")
-			return true, nil
+			return true, false, nil
 		}
 		p.Action(fmt.Sprintf("cloning from %s", repo.Source))
 		if err := w.cloneRepo(repo, destPath, p.Writer(), p.ErrWriter()); err != nil {
-			return false, err
+			return false, false, err
 		}
 		// A fresh clone is already on the configured branch and up to date, so
 		// there is nothing left for syncGitRepo to do.
 		p.OK("cloned")
-		return false, nil
+		return false, false, nil
 	}
 
 	skipped, err := w.syncGitRepo(repo, destPath, opts, p)
-	if err != nil {
-		return false, err
-	}
-
-	return skipped, nil
+	return skipped, false, err
 }
 
 // syncGitRepo performs fetch, checkout, and pull on a git repository directory.
