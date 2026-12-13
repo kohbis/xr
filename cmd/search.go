@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"fmt"
+	"time"
+
 	"github.com/kohbis/xr/internal/config"
 
 	"github.com/kohbis/xr/internal/exitcode"
@@ -63,7 +65,8 @@ Examples:
 			return err
 		}
 
-		var failed []output.RepoResult
+		var searchedRepos []searchedRepo
+		failed := 0
 		opts := search.Options{
 			Pattern:    args[0],
 			Glob:       searchGlob,
@@ -72,11 +75,16 @@ Examples:
 			UseRegex:   searchRegex,
 			RepoFilter: repoFilter,
 			Jobs:       searchJobs,
-			OnRepoError: func(repo string, err error) {
-				failed = append(failed, output.RepoResult{Name: repo, Status: "failed", Error: err.Error()})
-				if !searchJSON {
-					output.PrintWarning(fmt.Sprintf("searching %s: %v", repo, err))
+			OnRepoSearched: func(repo string, d time.Duration, err error) {
+				entry := searchedRepo{name: repo, took: d}
+				if err != nil {
+					failed++
+					entry.err = err.Error()
+					if !searchJSON {
+						output.PrintWarning(fmt.Sprintf("searching %s: %v", repo, err))
+					}
 				}
+				searchedRepos = append(searchedRepos, entry)
 			},
 		}
 
@@ -85,25 +93,12 @@ Examples:
 			return fmt.Errorf("search failed: %w", err)
 		}
 		repoCounts := make(map[string]int)
-		var repoOrder []string
 		for _, m := range matches {
-			if m.IsContext {
-				continue
+			if !m.IsContext {
+				repoCounts[m.Repo]++
 			}
-			if _, seen := repoCounts[m.Repo]; !seen {
-				repoOrder = append(repoOrder, m.Repo)
-			}
-			repoCounts[m.Repo]++
 		}
-		repoResults := make([]output.RepoResult, 0, len(repoCounts)+len(failed))
-		for _, name := range repoOrder {
-			repoResults = append(repoResults, output.RepoResult{
-				Name:    name,
-				Status:  "matched",
-				Metrics: map[string]int{"matches": repoCounts[name]},
-			})
-		}
-		repoResults = append(repoResults, failed...)
+		repoResults := searchRepoResults(searchedRepos, repoCounts)
 		result := output.CommandResult{
 			Command: "search",
 			Summary: map[string]int{
@@ -119,12 +114,12 @@ Examples:
 			if err := output.PrintJSON(result); err != nil {
 				return err
 			}
-			return exitcode.FailedIf(cmd, len(failed))
+			return exitcode.FailedIf(cmd, failed)
 		}
 
 		if len(matches) == 0 {
 			fmt.Println("No matches found.")
-			return exitcode.FailedIf(cmd, len(failed))
+			return exitcode.FailedIf(cmd, failed)
 		}
 
 		currentRepo := ""
@@ -137,7 +132,7 @@ Examples:
 		}
 
 		fmt.Printf("\n%d match(es) found.\n", countMatches(matches))
-		return exitcode.FailedIf(cmd, len(failed))
+		return exitcode.FailedIf(cmd, failed)
 	},
 }
 
@@ -164,4 +159,33 @@ func init() {
 	registerWorktreeFlag(searchCmd, &searchWorktree, "search")
 	cobra.CheckErr(searchCmd.RegisterFlagCompletionFunc("repo", shellcomp.CompleteRepoNames))
 	cobra.CheckErr(searchCmd.RegisterFlagCompletionFunc("tag", shellcomp.CompleteTags))
+}
+
+// searchedRepo is what the search reported for one repository.
+type searchedRepo struct {
+	name string
+	took time.Duration
+	err  string
+}
+
+// searchRepoResults lists every searched repository in the order given
+// (configuration order), so a repository that was slow to search shows up even
+// when it had no matches.
+func searchRepoResults(searched []searchedRepo, matches map[string]int) []output.RepoResult {
+	results := make([]output.RepoResult, 0, len(searched))
+	for _, s := range searched {
+		r := output.RepoResult{Name: s.name, DurationMS: output.Millis(s.took)}
+		switch {
+		case s.err != "":
+			r.Status, r.Error = output.StatusFailed, s.err
+		case matches[s.name] > 0:
+			r.Status = "matched"
+			r.Metrics = map[string]int{"matches": matches[s.name]}
+		default:
+			r.Status = "no_matches"
+			r.Metrics = map[string]int{"matches": 0}
+		}
+		results = append(results, r)
+	}
+	return results
 }

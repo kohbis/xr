@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/parallel"
@@ -28,11 +29,13 @@ type Options struct {
 	// search them one at a time.
 	Jobs int
 
-	// OnRepoError is called when one repository could not be searched. The
-	// search continues with the remaining repositories. When nil, such errors
-	// are dropped. It is called from the caller's goroutine in configuration
-	// order, whatever order the repositories were searched in.
-	OnRepoError func(repo string, err error)
+	// OnRepoSearched is called once for each repository that was searched,
+	// with the wall time its search took and the error that stopped it, or nil.
+	// A failed repository does not stop the search of the rest. Repositories
+	// missing from the workspace are not searched and not reported. It is
+	// called from the caller's goroutine in configuration order, whatever
+	// order the repositories were searched in.
+	OnRepoSearched func(repo string, d time.Duration, err error)
 }
 
 type Match struct {
@@ -61,20 +64,22 @@ func Search(cfg *config.Config, wsDir string, opts Options) ([]Match, error) {
 	type result struct {
 		matches []Match
 		err     error
+		took    time.Duration
 	}
 	results := parallel.Results(len(targets), opts.Jobs, func(i int) result {
+		start := time.Now()
 		repoMatches, err := searchRepoFunc(targets[i].name, targets[i].path, opts)
-		return result{matches: repoMatches, err: err}
+		return result{matches: repoMatches, err: err, took: time.Since(start)}
 	})
 
-	// Reported in configuration order, so the matches and the error callbacks
-	// come out the same whether or not the repositories were searched at once.
+	// Reported in configuration order, so the matches and the callbacks come
+	// out the same whether or not the repositories were searched at once.
 	var matches []Match
 	for i, r := range results {
+		if opts.OnRepoSearched != nil {
+			opts.OnRepoSearched(targets[i].name, r.took, r.err)
+		}
 		if r.err != nil {
-			if opts.OnRepoError != nil {
-				opts.OnRepoError(targets[i].name, r.err)
-			}
 			continue
 		}
 		matches = append(matches, r.matches...)

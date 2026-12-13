@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/diff"
@@ -111,7 +112,7 @@ func loadDiffWorkspace() (*config.Config, string, []string, error) {
 // scanRepoResult classifies one repository of a diff scan. okStatus is the
 // command's own word for a repository with matches — "matched" for pattern,
 // "ok" for history — which differ only because both are already --json output.
-func scanRepoResult(repo string, matches int, errMsg, okStatus string) output.RepoResult {
+func scanRepoResult(repo string, matches int, errMsg, okStatus string, took time.Duration) output.RepoResult {
 	status := okStatus
 	switch {
 	case errMsg != "":
@@ -124,6 +125,8 @@ func scanRepoResult(repo string, matches int, errMsg, okStatus string) output.Re
 		Status:  status,
 		Error:   errMsg,
 		Metrics: map[string]int{"matches": matches},
+		// Every repository listed here was scanned.
+		DurationMS: output.Millis(took),
 	}
 }
 
@@ -159,13 +162,22 @@ func runDiffGit(cmd *cobra.Command, args []string) error {
 	return exitcode.FailedIf(cmd, failed)
 }
 
+// fileRepoResults is the repos list of diff file: every scanned repository.
+func fileRepoResults(timings []diff.RepoTiming) []output.RepoResult {
+	repos := make([]output.RepoResult, 0, len(timings))
+	for _, t := range timings {
+		repos = append(repos, output.RepoResult{Name: t.Repo, Status: "ok", DurationMS: output.Millis(t.Duration)})
+	}
+	return repos
+}
+
 func runDiffFile(path string) error {
 	cfg, wsDir, repoFilter, err := loadDiffWorkspace()
 	if err != nil {
 		return err
 	}
 
-	comparisons, err := diff.CompareFile(cfg, wsDir, path, repoFilter, diffJobs)
+	comparisons, timings, err := diff.CompareFile(cfg, wsDir, path, repoFilter, diffJobs)
 	if err != nil {
 		return fmt.Errorf("comparing files: %w", err)
 	}
@@ -173,6 +185,7 @@ func runDiffFile(path string) error {
 	result := output.CommandResult{
 		Command: "diff file",
 		Summary: map[string]int{"comparisons": len(comparisons)},
+		Repos:   fileRepoResults(timings),
 		Data:    map[string]any{"comparisons": comparisons},
 	}
 
@@ -224,7 +237,7 @@ func runDiffPattern(cmd *cobra.Command, pattern string) error {
 		if r.Error != "" {
 			failed++
 		}
-		repos = append(repos, scanRepoResult(r.Repo, len(r.Matches), r.Error, "matched"))
+		repos = append(repos, scanRepoResult(r.Repo, len(r.Matches), r.Error, "matched", r.Duration))
 		occurrences[r.Repo] = r.Matches
 	}
 
@@ -277,7 +290,7 @@ func runDiffHistory(cmd *cobra.Command, query string) error {
 		if h.Error != "" {
 			failed++
 		}
-		repos = append(repos, scanRepoResult(h.Repo, m, h.Error, "ok"))
+		repos = append(repos, scanRepoResult(h.Repo, m, h.Error, "ok", h.Duration))
 	}
 
 	if !diffJSON && diffReport == "" {

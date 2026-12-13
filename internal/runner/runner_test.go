@@ -92,6 +92,9 @@ func TestRun_MissingRepoIsSkippedNotFailed(t *testing.T) {
 	if !result.Runs[1].Missing || result.Runs[1].Failed() {
 		t.Errorf("missing repo should not count as a failure: %+v", result.Runs[1])
 	}
+	if result.Runs[0].Duration == nil || result.Runs[1].Duration != nil {
+		t.Errorf("durations = %v (ran), %v (missing); want a measured one and nil", result.Runs[0].Duration, result.Runs[1].Duration)
+	}
 }
 
 func TestRun_UnstartableCommand(t *testing.T) {

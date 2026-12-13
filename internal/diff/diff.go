@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/git"
@@ -40,6 +41,9 @@ type PatternResult struct {
 	Repo    string              `json:"repo"`
 	Matches []PatternOccurrence `json:"matches"`
 	Error   string              `json:"error,omitempty"`
+	// Duration is the wall time of the scan; it is reported as duration_ms on
+	// the repository's entry, not in data.
+	Duration time.Duration `json:"-"`
 }
 
 type HistoryResult struct {
@@ -47,6 +51,8 @@ type HistoryResult struct {
 	Lines []string `json:"lines"`
 	// Error is set when git log could not be run in the repository.
 	Error string `json:"error,omitempty"`
+	// Duration is the wall time of git log in the repository.
+	Duration time.Duration `json:"-"`
 }
 
 // GitDiffResult is the output of git diff in one repository.
@@ -55,6 +61,13 @@ type GitDiffResult struct {
 	Output string `json:"output"`
 	// Error is set when git diff failed; Output then holds what git printed.
 	Error string `json:"error,omitempty"`
+}
+
+// RepoTiming is what one repository contributed to a scan whose result does
+// not carry a per-repository entry of its own.
+type RepoTiming struct {
+	Repo     string
+	Duration time.Duration
 }
 
 // repoTarget is one repository a scan covers.
@@ -85,40 +98,26 @@ func scanRepos[T any](targets []repoTarget, jobs int, fn func(repoTarget) T) []T
 	})
 }
 
-func CompareFile(cfg *config.Config, wsDir, fileName string, repoFilter []string, jobs int) ([]FileComparison, error) {
+// CompareFile finds fileName in each repository and returns the comparison
+// along with how long each scanned repository took, in configuration order.
+func CompareFile(cfg *config.Config, wsDir, fileName string, repoFilter []string, jobs int) ([]FileComparison, []RepoTiming, error) {
 	targets := repoTargets(cfg, wsDir, repoFilter)
 
-	perRepo := scanRepos(targets, jobs, func(t repoTarget) []RepoFile {
-		var found []string
-		err := walkFiles(t.path, walkOptions{}, func(rel, abs string) error {
-			if path.Base(rel) == fileName {
-				found = append(found, abs)
-			}
-			return nil
-		})
-		if err != nil {
-			return nil
-		}
-
-		var files []RepoFile
-		for _, f := range found {
-			content, err := os.ReadFile(f)
-			if err != nil {
-				continue
-			}
-			relPath := strings.TrimPrefix(f, t.path+"/")
-			files = append(files, RepoFile{
-				Repo:    t.name,
-				Path:    relPath,
-				Content: string(content),
-			})
-		}
-		return files
+	type scan struct {
+		files []RepoFile
+		took  time.Duration
+	}
+	perRepo := scanRepos(targets, jobs, func(t repoTarget) scan {
+		start := time.Now()
+		files := compareRepo(t, fileName)
+		return scan{files: files, took: time.Since(start)}
 	})
 
 	var repoFiles []RepoFile
-	for _, files := range perRepo {
-		repoFiles = append(repoFiles, files...)
+	timings := make([]RepoTiming, 0, len(perRepo))
+	for i, sc := range perRepo {
+		repoFiles = append(repoFiles, sc.files...)
+		timings = append(timings, RepoTiming{Repo: targets[i].name, Duration: sc.took})
 	}
 
 	var comparisons []FileComparison
@@ -129,7 +128,33 @@ func CompareFile(cfg *config.Config, wsDir, fileName string, repoFilter []string
 		})
 	}
 
-	return comparisons, nil
+	return comparisons, timings, nil
+}
+
+// compareRepo returns the copies of fileName found in one repository.
+func compareRepo(t repoTarget, fileName string) []RepoFile {
+	var found []string
+	_ = walkFiles(t.path, walkOptions{}, func(rel, abs string) error {
+		if path.Base(rel) == fileName {
+			found = append(found, abs)
+		}
+		return nil
+	})
+
+	var files []RepoFile
+	for _, f := range found {
+		content, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		relPath := strings.TrimPrefix(f, t.path+"/")
+		files = append(files, RepoFile{
+			Repo:    t.name,
+			Path:    relPath,
+			Content: string(content),
+		})
+	}
+	return files
 }
 
 // SearchPattern reports where pattern occurs in each repository, in the order
@@ -144,6 +169,7 @@ func SearchPattern(cfg *config.Config, wsDir, pattern string, repoFilter []strin
 	targets := repoTargets(cfg, wsDir, repoFilter)
 
 	results := scanRepos(targets, jobs, func(t repoTarget) PatternResult {
+		start := time.Now()
 		result := PatternResult{Repo: t.name, Matches: []PatternOccurrence{}}
 		err := walkFiles(t.path, walkOptions{skipHidden: true}, func(rel, abs string) error {
 			f, err := os.Open(abs)
@@ -171,6 +197,7 @@ func SearchPattern(cfg *config.Config, wsDir, pattern string, repoFilter []strin
 		if err != nil {
 			result.Error = err.Error()
 		}
+		result.Duration = time.Since(start)
 		return result
 	})
 
@@ -181,12 +208,15 @@ func SearchHistoryResults(cfg *config.Config, wsDir, query string, repoFilter []
 	targets := repoTargets(cfg, wsDir, repoFilter)
 
 	results := scanRepos(targets, jobs, func(t repoTarget) HistoryResult {
+		start := time.Now()
 		out, err := git.RunOutput(t.path, "log", "--all", "--oneline", "--grep="+query)
+		took := time.Since(start)
 		if err != nil {
 			return HistoryResult{
-				Repo:  t.name,
-				Lines: []string{},
-				Error: fmt.Sprintf("git log: %v", err),
+				Repo:     t.name,
+				Lines:    []string{},
+				Error:    fmt.Sprintf("git log: %v", err),
+				Duration: took,
 			}
 		}
 		lines := []string{}
@@ -197,7 +227,7 @@ func SearchHistoryResults(cfg *config.Config, wsDir, query string, repoFilter []
 				}
 			}
 		}
-		return HistoryResult{Repo: t.name, Lines: lines}
+		return HistoryResult{Repo: t.name, Lines: lines, Duration: took}
 	})
 
 	return results, nil

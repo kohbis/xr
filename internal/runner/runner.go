@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync/atomic"
+	"time"
 
 	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/output"
@@ -56,6 +57,11 @@ type RepoRun struct {
 	// Cancelled reports that the command was not started because an earlier
 	// repository failed and FailFast is set.
 	Cancelled bool `json:"cancelled,omitempty"`
+
+	// Duration is the wall time the command ran in this repository. It is nil
+	// for a repository that did not run, and is reported as duration_ms on the
+	// repository's entry rather than in data.
+	Duration *time.Duration `json:"-"`
 }
 
 // Failed reports whether the command ran and did not succeed. A missing or
@@ -155,7 +161,10 @@ func runRepo(repo config.Repository, wsDir string, args []string, opts Options, 
 		"XR_REPO_PATH="+dir,
 	)
 
+	start := time.Now()
 	err := c.Run()
+	took := time.Since(start)
+	run.Duration = &took
 	if opts.Quiet {
 		run.Stdout = outBuf.String()
 		run.Stderr = errBuf.String()

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 )
 
 const (
@@ -26,6 +27,25 @@ type RepoResult struct {
 	Status  string         `json:"status"`
 	Error   string         `json:"error,omitempty"`
 	Metrics map[string]int `json:"metrics,omitempty"`
+
+	// DurationMS is the wall time spent on the repository, in milliseconds. It
+	// is nil when the repository did no work (missing, skipped before it ran,
+	// cancelled before it started), so a sub-millisecond run still reports 0.
+	DurationMS *int64 `json:"duration_ms,omitempty"`
+}
+
+// Millis returns d in whole milliseconds, as RepoResult.DurationMS wants it.
+func Millis(d time.Duration) *int64 {
+	ms := d.Milliseconds()
+	return &ms
+}
+
+// MillisOf is Millis for a duration that may be absent: nil stays nil.
+func MillisOf(d *time.Duration) *int64 {
+	if d == nil {
+		return nil
+	}
+	return Millis(*d)
 }
 
 // StatusFailed is shared because every --json consumer gates on it. The rest of
@@ -48,6 +68,26 @@ type CommandResult struct {
 	Summary map[string]int `json:"summary,omitempty"`
 	Repos   []RepoResult   `json:"repos,omitempty"`
 	Data    any            `json:"data,omitempty"`
+
+	// DurationMS is the wall time of the whole command. PrintJSON and
+	// WriteJSONFile fill it in from BeginCommand's start time.
+	DurationMS int64 `json:"duration_ms"`
+}
+
+var commandStart time.Time
+
+// BeginCommand records when the running command started. The root command
+// calls it before any subcommand runs.
+func BeginCommand() {
+	commandStart = time.Now()
+}
+
+// stamp sets the command duration on r, so no command has to compute it.
+func stamp(r CommandResult) CommandResult {
+	if !commandStart.IsZero() {
+		r.DurationMS = time.Since(commandStart).Milliseconds()
+	}
+	return r
 }
 
 func SetColorEnabled(enabled bool) {
@@ -61,14 +101,14 @@ func c(code string) string {
 	return code
 }
 
-func PrintJSON(v any) error {
+func PrintJSON(r CommandResult) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	return enc.Encode(stamp(r))
 }
 
-func WriteJSONFile(path string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
+func WriteJSONFile(path string, r CommandResult) error {
+	data, err := json.MarshalIndent(stamp(r), "", "  ")
 	if err != nil {
 		return err
 	}

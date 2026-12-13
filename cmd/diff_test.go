@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"testing"
+	"time"
 
+	"github.com/kohbis/xr/internal/diff"
 	"github.com/kohbis/xr/internal/output"
 )
 
@@ -25,7 +27,7 @@ func TestScanRepoResult(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := scanRepoResult("api", tt.matches, tt.errMsg, tt.okStatus)
+			got := scanRepoResult("api", tt.matches, tt.errMsg, tt.okStatus, 5*time.Millisecond)
 			if got.Name != "api" {
 				t.Errorf("scanRepoResult() name = %q, want api", got.Name)
 			}
@@ -35,9 +37,21 @@ func TestScanRepoResult(t *testing.T) {
 			if got.Error != tt.errMsg {
 				t.Errorf("scanRepoResult() error = %q, want %q", got.Error, tt.errMsg)
 			}
+			if got.DurationMS == nil || *got.DurationMS != 5 {
+				t.Errorf("scanRepoResult() duration_ms = %v, want 5", got.DurationMS)
+			}
 			if got.Metrics["matches"] != tt.matches {
 				t.Errorf("scanRepoResult() matches = %d, want %d", got.Metrics["matches"], tt.matches)
 			}
 		})
+	}
+}
+
+func TestFileRepoResults(t *testing.T) {
+	got := fileRepoResults([]diff.RepoTiming{
+		{Repo: "good", Duration: time.Millisecond},
+	})
+	if got[0].Status != "ok" || got[0].Error != "" || got[0].DurationMS == nil {
+		t.Errorf("good = %+v, want ok with a duration and no error", got[0])
 	}
 }

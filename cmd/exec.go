@@ -121,10 +121,11 @@ func execResult(args []string, result *runner.Result) output.CommandResult {
 			metrics = map[string]int{"exit_code": r.ExitCode}
 		}
 		repos = append(repos, output.RepoResult{
-			Name:    r.Name,
-			Status:  status,
-			Error:   r.Error,
-			Metrics: metrics,
+			Name:       r.Name,
+			Status:     status,
+			Error:      r.Error,
+			Metrics:    metrics,
+			DurationMS: output.MillisOf(r.Duration),
 		})
 	}
 

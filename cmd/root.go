@@ -33,6 +33,7 @@ Environment:
              branch prune --pr-merged / --closed, repo import --github) then
              fail, and nothing else changes`,
 	PersistentPreRun: func(_ *cobra.Command, _ []string) {
+		output.BeginCommand()
 		output.SetColorEnabled(!noColor)
 	},
 }

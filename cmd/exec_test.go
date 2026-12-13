@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"testing"
+	"time"
 
 	"github.com/kohbis/xr/internal/runner"
 )
@@ -9,8 +10,8 @@ import (
 func TestExecResultCancelled(t *testing.T) {
 	result := &runner.Result{
 		Runs: []runner.RepoRun{
-			{Name: "ok", ExitCode: 0},
-			{Name: "bad", ExitCode: 2},
+			{Name: "ok", ExitCode: 0, Duration: durationPtr(12 * time.Millisecond)},
+			{Name: "bad", ExitCode: 2, Duration: durationPtr(300 * time.Microsecond)},
 			{Name: "gone", Missing: true, Error: "missing in workspace"},
 			{Name: "later", Cancelled: true},
 		},
@@ -47,6 +48,10 @@ func TestExecResultCancelled(t *testing.T) {
 		if repo.Status != tt.wantStatus {
 			t.Errorf("Repos[%d].Status = %q, want %q", i, repo.Status, tt.wantStatus)
 		}
+		// A run under a millisecond still reports 0; one that never ran has no key.
+		if (repo.DurationMS != nil) != tt.wantExit {
+			t.Errorf("Repos[%d] duration_ms present = %v, want %v", i, repo.DurationMS != nil, tt.wantExit)
+		}
 		_, hasExit := repo.Metrics["exit_code"]
 		if hasExit != tt.wantExit {
 			t.Errorf("Repos[%d] exit_code present = %v, want %v", i, hasExit, tt.wantExit)
@@ -56,3 +61,5 @@ func TestExecResultCancelled(t *testing.T) {
 		}
 	}
 }
+
+func durationPtr(d time.Duration) *time.Duration { return &d }
