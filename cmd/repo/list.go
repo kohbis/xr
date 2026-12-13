@@ -1,6 +1,7 @@
 package repo
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,7 +64,7 @@ Examples:
 		}
 		for _, r := range repos {
 			repoPath := filepath.Join(wsDir, r.Path)
-			current, status := repoRuntimeStatus(repoPath)
+			current, status := repoRuntimeStatus(cmd.Context(), repoPath)
 			source := formatSource(cfg.Path, r.Source)
 			tags := strings.Join(r.Tags, ",")
 			rows = append(rows, map[string]string{
@@ -103,8 +104,8 @@ func repoListResult(name, repoPath, status string) output.RepoResult {
 	return output.RepoResult{Name: name, Status: "failed", Error: "repository status unavailable"}
 }
 
-func repoRuntimeStatus(repoPath string) (currentBranch string, status string) {
-	snapshot, err := git.Inspect(repoPath)
+func repoRuntimeStatus(ctx context.Context, repoPath string) (currentBranch string, status string) {
+	snapshot, err := git.Inspect(ctx, repoPath)
 	if err != nil {
 		return "-", statusError
 	}

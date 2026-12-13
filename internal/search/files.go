@@ -2,6 +2,7 @@ package search
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path"
 	"path/filepath"
@@ -23,8 +24,8 @@ const binarySniffLen = 8000
 // search. Outside a git repository it falls back to walking the directory,
 // skipping .git. Both search engines are handed this same list, which is what
 // keeps results identical whether or not ripgrep is installed.
-func listFiles(repoPath, glob string) ([]string, error) {
-	files, err := git.ListFiles(repoPath)
+func listFiles(ctx context.Context, repoPath, glob string) ([]string, error) {
+	files, err := git.ListFiles(ctx, repoPath)
 	if err != nil {
 		files, err = walkFiles(repoPath)
 		if err != nil {

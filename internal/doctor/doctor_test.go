@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,7 +20,7 @@ func stubLookPath(t *testing.T, missing ...string) {
 	}
 	original, originalLoggedIn := lookPath, ghLoggedIn
 	t.Cleanup(func() { lookPath, ghLoggedIn = original, originalLoggedIn })
-	ghLoggedIn = func(string) bool { return true }
+	ghLoggedIn = func(context.Context, string) bool { return true }
 	lookPath = func(name string) (string, error) {
 		if _, ok := absent[name]; ok {
 			return "", fmt.Errorf("exec: %q: executable file not found in $PATH", name)
@@ -71,7 +72,7 @@ func TestRun_ToolStatuses(t *testing.T) {
 			dir := t.TempDir()
 			cfgPath := writeConfig(t, dir, "workspace: ./repos\n")
 
-			report := Run(cfgPath)
+			report := Run(t.Context(), cfgPath)
 
 			got := checkByName(t, report, tt.tool)
 			if got.Status != tt.wantStatus {
@@ -90,7 +91,7 @@ func TestRun_ToolStatuses(t *testing.T) {
 func TestRun_GhDisabled(t *testing.T) {
 	stubLookPath(t, "gh")
 	t.Setenv("XR_NO_GH", "1")
-	report := Run(writeConfig(t, t.TempDir(), "workspace: ./repos\n"))
+	report := Run(t.Context(), writeConfig(t, t.TempDir(), "workspace: ./repos\n"))
 
 	got := checkByName(t, report, "gh")
 	if got.Status != StatusOK || !strings.Contains(got.Detail, "XR_NO_GH") {
@@ -104,7 +105,7 @@ func TestRun_GhLogin(t *testing.T) {
 
 	t.Run("logged in", func(t *testing.T) {
 		stubLookPath(t)
-		got := checkByName(t, Run(cfgPath), "gh")
+		got := checkByName(t, Run(t.Context(), cfgPath), "gh")
 		if got.Status != StatusOK || !strings.Contains(got.Detail, "logged in to github.com") {
 			t.Errorf("gh check = %+v, want ok, logged in to github.com", got)
 		}
@@ -113,10 +114,10 @@ func TestRun_GhLogin(t *testing.T) {
 	t.Run("not logged in warns", func(t *testing.T) {
 		stubLookPath(t)
 		var asked string
-		ghLoggedIn = func(host string) bool { asked = host; return false }
+		ghLoggedIn = func(_ context.Context, host string) bool { asked = host; return false }
 		t.Setenv("GH_HOST", "ghe.example.com")
 
-		report := Run(cfgPath)
+		report := Run(t.Context(), cfgPath)
 		got := checkByName(t, report, "gh")
 		if got.Status != StatusWarning || !strings.Contains(got.Detail, "not logged in to ghe.example.com") || !strings.Contains(got.Hint, "gh auth login") {
 			t.Errorf("gh check = %+v, want a warning naming GH_HOST and gh auth login", got)
@@ -133,7 +134,7 @@ func TestRun_GhLogin(t *testing.T) {
 func TestRun_ConfigStatuses(t *testing.T) {
 	t.Run("missing config warns rather than fails", func(t *testing.T) {
 		stubLookPath(t)
-		report := Run(filepath.Join(t.TempDir(), "repos.yaml"))
+		report := Run(t.Context(), filepath.Join(t.TempDir(), "repos.yaml"))
 
 		got := checkByName(t, report, "config")
 		if got.Status != StatusWarning {
@@ -155,7 +156,7 @@ func TestRun_ConfigStatuses(t *testing.T) {
 		dir := t.TempDir()
 		cfgPath := writeConfig(t, dir, "workspace: [unclosed\n")
 
-		report := Run(cfgPath)
+		report := Run(t.Context(), cfgPath)
 
 		got := checkByName(t, report, "config")
 		if got.Status != StatusFailed {
@@ -186,7 +187,7 @@ repositories:
 			}
 		}
 
-		got := checkByName(t, Run(cfgPath), "workspace")
+		got := checkByName(t, Run(t.Context(), cfgPath), "workspace")
 		if got.Status != StatusOK {
 			t.Errorf("workspace check = %q (%s), want %q", got.Status, got.Detail, StatusOK)
 		}
@@ -200,7 +201,7 @@ repositories:
 			t.Fatal(err)
 		}
 
-		report := Run(cfgPath)
+		report := Run(t.Context(), cfgPath)
 		got := checkByName(t, report, "workspace")
 
 		if got.Status != StatusWarning {
@@ -269,7 +270,7 @@ func TestRun_RepositoriesCheck(t *testing.T) {
 		cfgPath := writeConfig(t, dir, "workspace: ./repos\nrepositories:\n  - name: alpha\n    source: "+remote+"\n    branch: main\n")
 		initGitRepo(t, filepath.Join(dir, "repos", "alpha"), remote)
 
-		report := Run(cfgPath)
+		report := Run(t.Context(), cfgPath)
 		got := checkByName(t, report, "repositories")
 		if got.Status != StatusOK {
 			t.Errorf("repositories check = %q %v, want %q", got.Status, issueDetails(got), StatusOK)
@@ -284,7 +285,7 @@ func TestRun_RepositoriesCheck(t *testing.T) {
 		dir := t.TempDir()
 		cfgPath := writeConfig(t, dir, "workspace: ./repos\nrepositories:\n  - name: alpha\n    source: "+remote+"\n")
 
-		got := checkByName(t, Run(cfgPath), "repositories")
+		got := checkByName(t, Run(t.Context(), cfgPath), "repositories")
 		if got.Status != StatusOK || len(got.Issues) != 0 {
 			t.Errorf("repositories check = %+v, want ok without issues", got)
 		}
@@ -388,7 +389,7 @@ func TestRun_RepositoriesCheck(t *testing.T) {
 			cfg := strings.ReplaceAll(tt.config, "SRC", filepath.Join(dir, "src"))
 			cfgPath := writeConfig(t, dir, "workspace: ./repos\nrepositories:\n"+cfg)
 
-			report := Run(cfgPath)
+			report := Run(t.Context(), cfgPath)
 			got := checkByName(t, report, "repositories")
 
 			if got.Status != StatusWarning {
@@ -424,7 +425,7 @@ func TestRun_RepositoriesCheck_SymlinkMatches(t *testing.T) {
 	}
 	cfgPath := writeConfig(t, dir, "workspace: ./repos\nrepositories:\n  - name: alpha\n    source: "+src+"\n    branch: main\n")
 
-	got := checkByName(t, Run(cfgPath), "repositories")
+	got := checkByName(t, Run(t.Context(), cfgPath), "repositories")
 	if got.Status != StatusOK {
 		t.Errorf("repositories check = %q %v, want %q", got.Status, issueDetails(got), StatusOK)
 	}

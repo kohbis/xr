@@ -60,7 +60,7 @@ Examples:
 			return err
 		}
 		cfg = cfg.WithTags(searchTags)
-		cfg, wsDir, repoFilter, err := resolveTargets(cfg, searchRepo, searchWorktree)
+		cfg, wsDir, repoFilter, err := resolveTargets(cmd.Context(), cfg, searchRepo, searchWorktree)
 		if err != nil {
 			return err
 		}
@@ -88,7 +88,7 @@ Examples:
 			},
 		}
 
-		matches, err := search.Search(cfg, wsDir, opts)
+		matches, err := search.Search(cmd.Context(), cfg, wsDir, opts)
 		if err != nil {
 			return fmt.Errorf("search failed: %w", err)
 		}

@@ -1,44 +1,45 @@
 package git
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
 )
 
-func CurrentBranch(repoPath string) (string, error) {
+func CurrentBranch(ctx context.Context, repoPath string) (string, error) {
 	if _, err := os.Stat(repoPath); err != nil {
 		return "", err
 	}
-	isWorktree, err := isGitWorktree(repoPath)
+	isWorktree, err := isGitWorktree(ctx, repoPath)
 	if err != nil {
 		return "", err
 	}
 	if !isWorktree {
 		return "", fmt.Errorf("not a git worktree")
 	}
-	return gitCurrentBranch(repoPath)
+	return gitCurrentBranch(ctx, repoPath)
 }
 
-func RemoteURL(repoPath string) (string, error) {
-	out, err := RunOutput(repoPath, "remote", "get-url", "origin")
+func RemoteURL(ctx context.Context, repoPath string) (string, error) {
+	out, err := RunOutputOK(ctx, repoPath, []int{2}, "remote", "get-url", "origin") // 2: no such remote
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
-func ShortCommit(repoPath string) (string, error) {
-	out, err := RunOutput(repoPath, "rev-parse", "--short", "HEAD")
+func ShortCommit(ctx context.Context, repoPath string) (string, error) {
+	out, err := RunOutput(ctx, repoPath, "rev-parse", "--short", "HEAD")
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
-func CheckIgnore(repoPath string, path string) (bool, error) {
-	err := Run(repoPath, "check-ignore", "-q", "--", path)
+func CheckIgnore(ctx context.Context, repoPath string, path string) (bool, error) {
+	err := RunOK(ctx, repoPath, []int{1}, "check-ignore", "-q", "--", path)
 	if err == nil {
 		return true, nil
 	}
@@ -52,8 +53,8 @@ func CheckIgnore(repoPath string, path string) (bool, error) {
 // about in the repository: tracked files plus untracked files that are not
 // ignored. It is the file set a user would expect a cross-repository scan to
 // cover, since ignored build output and vendored trees are excluded.
-func ListFiles(repoPath string) ([]string, error) {
-	out, err := RunOutput(repoPath, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+func ListFiles(ctx context.Context, repoPath string) ([]string, error) {
+	out, err := RunOutput(ctx, repoPath, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, err
 	}

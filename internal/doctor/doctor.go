@@ -8,6 +8,7 @@
 package doctor
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -72,7 +73,7 @@ var ghLoggedIn = github.LoggedIn
 
 // Run diagnoses the environment for the config at cfgPath, which is the path a
 // command would use (see config.CommandPath).
-func Run(cfgPath string) Report {
+func Run(ctx context.Context, cfgPath string) Report {
 	var report Report
 
 	add := func(c Check) {
@@ -90,7 +91,7 @@ func Run(cfgPath string) Report {
 	add(requiredTool("git", "xr init, xr repo sync, xr repo import, xr worktree, xr diff"))
 	add(requiredTool("diff", "xr diff file"))
 	add(optionalTool("rg", "xr search", "xr search falls back to its built-in engine, with the same results"))
-	add(ghCheck())
+	add(ghCheck(ctx))
 
 	cfg, cfgCheck := configCheck(cfgPath)
 	add(cfgCheck)
@@ -100,7 +101,7 @@ func Run(cfgPath string) Report {
 			add(Check{Name: "workspace", Status: StatusFailed, Detail: err.Error()})
 		} else {
 			add(workspaceCheck(cfg, wsDir))
-			add(repositoriesCheck(cfg, wsDir))
+			add(repositoriesCheck(ctx, cfg, wsDir))
 		}
 	}
 
@@ -138,7 +139,7 @@ func optionalTool(name, usedBy, fallback string) Check {
 //
 // An installed gh that is not logged in is a warning too: the GitHub flags
 // would fail on it just the same.
-func ghCheck() Check {
+func ghCheck(ctx context.Context) Check {
 	if github.Disabled() {
 		return Check{Name: "gh", Status: StatusOK, Detail: "disabled by " + github.DisableEnv + " (the flags that read GitHub fail)"}
 	}
@@ -147,7 +148,7 @@ func ghCheck() Check {
 		return check
 	}
 	host := github.DefaultHost()
-	if !ghLoggedIn(host) {
+	if !ghLoggedIn(ctx, host) {
 		return Check{
 			Name:   "gh",
 			Status: StatusWarning,
@@ -222,7 +223,7 @@ func workspaceCheck(cfg *config.Config, wsDir string) Check {
 // (sync skips what it cannot handle and list marks it), so the run reports
 // drift without failing; what fails the exit status stays limited to the tools
 // and the config. Missing repositories are left to workspaceCheck.
-func repositoriesCheck(cfg *config.Config, wsDir string) Check {
+func repositoriesCheck(ctx context.Context, cfg *config.Config, wsDir string) Check {
 	var issues []Issue
 	present := 0
 	drifted := 0
@@ -233,7 +234,7 @@ func repositoriesCheck(cfg *config.Config, wsDir string) Check {
 			continue
 		}
 		present++
-		found := inspectRepo(repo, path, info)
+		found := inspectRepo(ctx, repo, path, info)
 		if len(found) > 0 {
 			drifted++
 		}
@@ -261,7 +262,7 @@ func repositoriesCheck(cfg *config.Config, wsDir string) Check {
 // inspectRepo lists how one present repository differs from its entry. The
 // shape on disk (symlink or directory) is checked first; git is consulted only
 // when there is a repository to ask.
-func inspectRepo(repo config.Repository, path string, info os.FileInfo) []Issue {
+func inspectRepo(ctx context.Context, repo config.Repository, path string, info os.FileInfo) []Issue {
 	var issues []Issue
 	issue := func(detail, hint string) {
 		issues = append(issues, Issue{Repo: repo.Name, Detail: detail, Hint: hint})
@@ -295,7 +296,7 @@ func inspectRepo(repo config.Repository, path string, info os.FileInfo) []Issue 
 	}
 
 	if repo.Branch != "" {
-		current, err := git.CurrentBranch(path)
+		current, err := git.CurrentBranch(ctx, path)
 		switch {
 		case err != nil:
 			issue("cannot read current branch: "+err.Error(), "")
@@ -307,7 +308,7 @@ func inspectRepo(repo config.Repository, path string, info os.FileInfo) []Issue 
 	}
 
 	if repo.IsClone() {
-		url, err := git.RemoteURL(path)
+		url, err := git.RemoteURL(ctx, path)
 		switch {
 		case err != nil:
 			issue("no origin remote", "git remote add origin "+repo.Source)

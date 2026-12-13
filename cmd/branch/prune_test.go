@@ -13,6 +13,8 @@ import (
 func TestPruneNeedsAJudgment(t *testing.T) {
 	t.Chdir(t.TempDir()) // if the check regresses, no real repos.yaml is found
 
+	pruneCmd.SetContext(t.Context())
+
 	err := pruneCmd.RunE(pruneCmd, nil)
 	if err == nil || !strings.Contains(err.Error(), "--merged, --pr-merged or --closed") {
 		t.Fatalf("branch prune without --merged, --pr-merged or --closed: error = %v, want it to require one", err)
@@ -70,6 +72,8 @@ func TestPruneNonInteractiveNeedsYes(t *testing.T) {
 	xr.AddCommand(Cmd)
 	pruneMerged = true
 	t.Cleanup(func() { pruneMerged = false })
+
+	pruneCmd.SetContext(t.Context())
 
 	err := pruneCmd.RunE(pruneCmd, nil)
 	if err == nil || !strings.Contains(err.Error(), "requires --yes") {

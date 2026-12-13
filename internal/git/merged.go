@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -10,10 +11,10 @@ import (
 // repository at repoPath are merged into: refs/remotes/origin/<branch> when
 // branch is set and exists, otherwise the ref origin/HEAD points to. It returns
 // "" when neither resolves.
-func RemoteDefaultRef(repoPath, branch string) (string, error) {
+func RemoteDefaultRef(ctx context.Context, repoPath, branch string) (string, error) {
 	if branch != "" {
 		ref := "refs/remotes/origin/" + branch
-		ok, err := RefExists(repoPath, ref)
+		ok, err := RefExists(ctx, repoPath, ref)
 		if err != nil {
 			return "", err
 		}
@@ -21,7 +22,7 @@ func RemoteDefaultRef(repoPath, branch string) (string, error) {
 			return ref, nil
 		}
 	}
-	out, err := RunOutput(repoPath, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+	out, err := RunOutputOK(ctx, repoPath, []int{1}, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
 	if err != nil {
 		// symbolic-ref --quiet exits with 1 when origin/HEAD is not set.
 		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
@@ -47,32 +48,32 @@ func RemoteDefaultRef(repoPath, branch string) (string, error) {
 // the merge is never reported as done. Errs on the side of "not merged": a
 // branch fast-forwarded into target, or squashed with further edits made while
 // merging, is not detected.
-func BranchMerged(repoPath, branch, target string) (bool, error) {
+func BranchMerged(ctx context.Context, repoPath, branch, target string) (bool, error) {
 	branchRef := "refs/heads/" + branch
 
-	ancestor, err := isAncestor(repoPath, branchRef, target)
+	ancestor, err := isAncestor(ctx, repoPath, branchRef, target)
 	if err != nil {
 		return false, err
 	}
 	if ancestor {
-		onLine, err := onFirstParentLine(repoPath, branchRef, target)
+		onLine, err := onFirstParentLine(ctx, repoPath, branchRef, target)
 		if err != nil {
 			return false, err
 		}
 		return !onLine, nil
 	}
 
-	rebased, err := allCommitsPicked(repoPath, branchRef, target)
+	rebased, err := allCommitsPicked(ctx, repoPath, branchRef, target)
 	if err != nil || rebased {
 		return rebased, err
 	}
-	return squashMerged(repoPath, branchRef, target)
+	return squashMerged(ctx, repoPath, branchRef, target)
 }
 
 // allCommitsPicked reports whether `git cherry` finds every commit of branch
 // that is not in target already applied to target under another hash.
-func allCommitsPicked(repoPath, branchRef, target string) (bool, error) {
-	out, err := RunOutput(repoPath, "cherry", target, branchRef)
+func allCommitsPicked(ctx context.Context, repoPath, branchRef, target string) (bool, error) {
+	out, err := RunOutput(ctx, repoPath, "cherry", target, branchRef)
 	if err != nil {
 		return false, fmt.Errorf("cherry: %w", err)
 	}
@@ -88,8 +89,8 @@ func allCommitsPicked(repoPath, branchRef, target string) (bool, error) {
 	return true, nil
 }
 
-func isAncestor(repoPath, commit, target string) (bool, error) {
-	err := Run(repoPath, "merge-base", "--is-ancestor", commit, target)
+func isAncestor(ctx context.Context, repoPath, commit, target string) (bool, error) {
+	err := RunOK(ctx, repoPath, []int{1}, "merge-base", "--is-ancestor", commit, target)
 	if err == nil {
 		return true, nil
 	}
@@ -102,12 +103,12 @@ func isAncestor(repoPath, commit, target string) (bool, error) {
 // onFirstParentLine reports whether commit appears when walking target's
 // first parents. The walk stops at commit's parents, so it covers only the
 // history after commit rather than all of target.
-func onFirstParentLine(repoPath, commit, target string) (bool, error) {
-	tip, err := revParse(repoPath, commit)
+func onFirstParentLine(ctx context.Context, repoPath, commit, target string) (bool, error) {
+	tip, err := revParse(ctx, repoPath, commit)
 	if err != nil {
 		return false, err
 	}
-	out, err := RunOutput(repoPath, "rev-list", "--first-parent", target, "--not", commit+"^@")
+	out, err := RunOutput(ctx, repoPath, "rev-list", "--first-parent", target, "--not", commit+"^@")
 	if err != nil {
 		return false, fmt.Errorf("rev-list: %w", err)
 	}
@@ -122,8 +123,8 @@ func onFirstParentLine(repoPath, commit, target string) (bool, error) {
 // squashMerged builds a throwaway commit holding the branch's whole change on
 // top of its merge base with target, and asks `git cherry` whether a commit
 // with the same patch exists on target.
-func squashMerged(repoPath, branchRef, target string) (bool, error) {
-	out, err := RunOutput(repoPath, "merge-base", target, branchRef)
+func squashMerged(ctx context.Context, repoPath, branchRef, target string) (bool, error) {
+	out, err := RunOutputOK(ctx, repoPath, []int{1}, "merge-base", target, branchRef)
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
 			return false, nil // unrelated histories
@@ -132,11 +133,11 @@ func squashMerged(repoPath, branchRef, target string) (bool, error) {
 	}
 	base := strings.TrimSpace(string(out))
 
-	tree, err := revParse(repoPath, branchRef+"^{tree}")
+	tree, err := revParse(ctx, repoPath, branchRef+"^{tree}")
 	if err != nil {
 		return false, err
 	}
-	baseTree, err := revParse(repoPath, base+"^{tree}")
+	baseTree, err := revParse(ctx, repoPath, base+"^{tree}")
 	if err != nil {
 		return false, err
 	}
@@ -146,7 +147,7 @@ func squashMerged(repoPath, branchRef, target string) (bool, error) {
 
 	// The identity only labels an unreferenced object; set it so the check
 	// works without user.name / user.email configured.
-	out, err = RunOutput(repoPath,
+	out, err = RunOutput(ctx, repoPath,
 		"-c", "user.name=xr", "-c", "user.email=xr@localhost",
 		"commit-tree", "--no-gpg-sign", tree, "-p", base, "-m", "xr merged check")
 	if err != nil {
@@ -154,15 +155,15 @@ func squashMerged(repoPath, branchRef, target string) (bool, error) {
 	}
 	squashed := strings.TrimSpace(string(out))
 
-	out, err = RunOutput(repoPath, "cherry", target, squashed)
+	out, err = RunOutput(ctx, repoPath, "cherry", target, squashed)
 	if err != nil {
 		return false, fmt.Errorf("cherry: %w", err)
 	}
 	return strings.HasPrefix(strings.TrimSpace(string(out)), "-"), nil
 }
 
-func revParse(repoPath, rev string) (string, error) {
-	out, err := RunOutput(repoPath, "rev-parse", "--verify", "--quiet", rev)
+func revParse(ctx context.Context, repoPath, rev string) (string, error) {
+	out, err := RunOutput(ctx, repoPath, "rev-parse", "--verify", "--quiet", rev)
 	if err != nil {
 		return "", fmt.Errorf("rev-parse %s: %w", rev, err)
 	}

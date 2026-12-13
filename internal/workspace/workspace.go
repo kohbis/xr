@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/kohbis/xr/internal/output"
 	"github.com/kohbis/xr/internal/parallel"
 	"github.com/kohbis/xr/internal/pathsafe"
+	"github.com/kohbis/xr/internal/telemetry"
 )
 
 type Workspace struct {
@@ -36,7 +38,7 @@ func (w *Workspace) printer() *output.SyncPrinter {
 	return w.Printer
 }
 
-func (w *Workspace) Init() error {
+func (w *Workspace) Init(ctx context.Context) error {
 	if err := os.MkdirAll(w.Root, 0755); err != nil {
 		return fmt.Errorf("creating workspace directory: %w", err)
 	}
@@ -54,7 +56,7 @@ func (w *Workspace) Init() error {
 	}
 
 	for _, repo := range w.Config.Repositories {
-		if err := w.addRepo(repo, wsDir); err != nil {
+		if err := w.addRepo(ctx, repo, wsDir); err != nil {
 			return fmt.Errorf("adding repo %s: %w", repo.Name, err)
 		}
 	}
@@ -113,21 +115,21 @@ func (w *Workspace) createReadme() error {
 	return os.WriteFile(readmePath, []byte(content), 0644)
 }
 
-func (w *Workspace) addRepo(repo config.Repository, wsDir string) error {
+func (w *Workspace) addRepo(ctx context.Context, repo config.Repository, wsDir string) error {
 	destPath := filepath.Join(wsDir, repo.Path)
 	if repo.IsSymlink() {
 		return w.addSymlink(repo, destPath)
 	}
-	return w.addClone(repo, destPath)
+	return w.addClone(ctx, repo, destPath)
 }
 
 // Add adds a single repository to the workspace.
-func (w *Workspace) Add(repo config.Repository) error {
+func (w *Workspace) Add(ctx context.Context, repo config.Repository) error {
 	wsDir := filepath.Join(w.Root, w.Config.Workspace)
 	if err := os.MkdirAll(wsDir, 0755); err != nil {
 		return fmt.Errorf("creating workspace directory: %w", err)
 	}
-	return w.addRepo(repo, wsDir)
+	return w.addRepo(ctx, repo, wsDir)
 }
 
 func expandTilde(path string) string {
@@ -167,7 +169,7 @@ func createSymlink(repo config.Repository, destPath string) error {
 	return nil
 }
 
-func (w *Workspace) addClone(repo config.Repository, destPath string) error {
+func (w *Workspace) addClone(ctx context.Context, repo config.Repository, destPath string) error {
 	p := w.printer()
 	p.Header(repo.Name, "clone")
 	if _, err := os.Stat(destPath); err == nil {
@@ -176,7 +178,7 @@ func (w *Workspace) addClone(repo config.Repository, destPath string) error {
 	}
 
 	p.Action(fmt.Sprintf("cloning from %s", repo.Source))
-	if err := w.cloneRepo(repo, destPath, p.Writer(), p.ErrWriter()); err != nil {
+	if err := w.cloneRepo(ctx, repo, destPath, p.Writer(), p.ErrWriter()); err != nil {
 		return err
 	}
 	p.OK("cloned")
@@ -186,7 +188,7 @@ func (w *Workspace) addClone(repo config.Repository, destPath string) error {
 // cloneRepo clones the repository into destPath, streaming git's own progress
 // to stdout and stderr. It assumes destPath does not exist yet and emits no
 // progress output of its own.
-func (w *Workspace) cloneRepo(repo config.Repository, destPath string, stdout, stderr io.Writer) error {
+func (w *Workspace) cloneRepo(ctx context.Context, repo config.Repository, destPath string, stdout, stderr io.Writer) error {
 	if repo.Source == "" {
 		return fmt.Errorf("no source configured")
 	}
@@ -201,7 +203,7 @@ func (w *Workspace) cloneRepo(repo config.Repository, destPath string, stdout, s
 	}
 	args = append(args, repo.Source, destPath)
 
-	if err := git.RunWithIO(w.Root, stdout, stderr, args...); err != nil {
+	if err := git.RunWithIO(ctx, w.Root, stdout, stderr, args...); err != nil {
 		return fmt.Errorf("git clone: %w", err)
 	}
 
@@ -279,7 +281,7 @@ type ScanResult struct {
 }
 
 // ScanRepos scans the workspace directory and detects repositories.
-func (w *Workspace) ScanRepos() (*ScanResult, error) {
+func (w *Workspace) ScanRepos(ctx context.Context) (*ScanResult, error) {
 	wsDir := filepath.Join(w.Root, w.Config.Workspace)
 	entries, err := os.ReadDir(wsDir)
 	if err != nil {
@@ -288,7 +290,7 @@ func (w *Workspace) ScanRepos() (*ScanResult, error) {
 
 	result := &ScanResult{}
 	for _, entry := range entries {
-		repo, err := detectRepo(wsDir, entry)
+		repo, err := detectRepo(ctx, wsDir, entry)
 		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("skipping %s: %v", entry.Name(), err))
 			continue
@@ -304,7 +306,7 @@ func (w *Workspace) ScanRepos() (*ScanResult, error) {
 	return result, nil
 }
 
-func detectRepo(wsDir string, entry os.DirEntry) (*config.Repository, error) {
+func detectRepo(ctx context.Context, wsDir string, entry os.DirEntry) (*config.Repository, error) {
 	name := entry.Name()
 	path := filepath.Join(wsDir, name)
 
@@ -335,8 +337,8 @@ func detectRepo(wsDir string, entry os.DirEntry) (*config.Repository, error) {
 		return nil, nil
 	}
 
-	source, _ := git.RemoteURL(path)
-	branch := gitCurrentBranch(path)
+	source, _ := git.RemoteURL(ctx, path)
+	branch := gitCurrentBranch(ctx, path)
 
 	return &config.Repository{
 		Name:   name,
@@ -347,8 +349,8 @@ func detectRepo(wsDir string, entry os.DirEntry) (*config.Repository, error) {
 	}, nil
 }
 
-func gitCurrentBranch(dir string) string {
-	branch, err := git.CurrentBranch(dir)
+func gitCurrentBranch(ctx context.Context, dir string) string {
+	branch, err := git.CurrentBranch(ctx, dir)
 	if err != nil {
 		return ""
 	}
@@ -452,7 +454,7 @@ func (r *SyncResult) record(o SyncOutcome) {
 // For each repository, it switches to the configured branch and optionally
 // fetches/pulls latest changes. Repositories are synced concurrently when
 // opts.Jobs allows it; see SyncOptions.Jobs.
-func (w *Workspace) Sync(repoNames []string, opts SyncOptions) (*SyncResult, error) {
+func (w *Workspace) Sync(ctx context.Context, repoNames []string, opts SyncOptions) (*SyncResult, error) {
 	wsDir := filepath.Join(w.Root, w.Config.Workspace)
 
 	targets := w.Config.Select(repoNames)
@@ -467,8 +469,10 @@ func (w *Workspace) Sync(repoNames []string, opts SyncOptions) (*SyncResult, err
 		func(i int, out, errW io.Writer) {
 			p := output.NewSyncPrinter(out, errW)
 			start := time.Now()
-			skipped, missing, err := w.syncRepo(targets[i], wsDir, opts, p)
+			rctx, span := telemetry.StartRepo(ctx, targets[i].Name)
+			skipped, missing, err := w.syncRepo(rctx, targets[i], wsDir, opts, p)
 			outcomes[i] = syncOutcome(targets[i], skipped, err, p.Events())
+			span.EndRepo(outcomes[i].Status, err)
 			if !missing {
 				d := time.Since(start)
 				outcomes[i].Duration = &d
@@ -519,13 +523,13 @@ func (w *Workspace) syncJobs(opts SyncOptions, n int) int {
 // whether the repository was skipped, whether it was skipped because it is
 // missing from the workspace (xr did nothing for it), and any error, all
 // already reflected in the printed output.
-func (w *Workspace) syncRepo(repo config.Repository, wsDir string, opts SyncOptions, p *output.SyncPrinter) (skipped, missing bool, err error) {
+func (w *Workspace) syncRepo(ctx context.Context, repo config.Repository, wsDir string, opts SyncOptions, p *output.SyncPrinter) (skipped, missing bool, err error) {
 	destPath := filepath.Join(wsDir, repo.Path)
 
 	if repo.IsSymlink() {
-		skipped, missing, err = w.syncSymlink(repo, destPath, opts, p)
+		skipped, missing, err = w.syncSymlink(ctx, repo, destPath, opts, p)
 	} else {
-		skipped, missing, err = w.syncClone(repo, destPath, opts, p)
+		skipped, missing, err = w.syncClone(ctx, repo, destPath, opts, p)
 	}
 	if err != nil {
 		p.Fail(fmt.Sprintf("%v", err))
@@ -533,7 +537,7 @@ func (w *Workspace) syncRepo(repo config.Repository, wsDir string, opts SyncOpti
 	return skipped, missing, err
 }
 
-func (w *Workspace) syncSymlink(repo config.Repository, destPath string, opts SyncOptions, p *output.SyncPrinter) (bool, bool, error) {
+func (w *Workspace) syncSymlink(ctx context.Context, repo config.Repository, destPath string, opts SyncOptions, p *output.SyncPrinter) (bool, bool, error) {
 	p.Header(repo.Name, "symlink")
 
 	info, err := os.Lstat(destPath)
@@ -575,11 +579,11 @@ func (w *Workspace) syncSymlink(repo config.Repository, destPath string, opts Sy
 		return true, false, nil
 	}
 
-	skipped, err := w.syncGitRepo(repo, realPath, opts, p)
+	skipped, err := w.syncGitRepo(ctx, repo, realPath, opts, p)
 	return skipped, false, err
 }
 
-func (w *Workspace) syncClone(repo config.Repository, destPath string, opts SyncOptions, p *output.SyncPrinter) (bool, bool, error) {
+func (w *Workspace) syncClone(ctx context.Context, repo config.Repository, destPath string, opts SyncOptions, p *output.SyncPrinter) (bool, bool, error) {
 	p.Header(repo.Name, "clone")
 
 	if _, err := os.Stat(destPath); os.IsNotExist(err) {
@@ -593,7 +597,7 @@ func (w *Workspace) syncClone(repo config.Repository, destPath string, opts Sync
 			return true, false, nil
 		}
 		p.Action(fmt.Sprintf("cloning from %s", repo.Source))
-		if err := w.cloneRepo(repo, destPath, p.Writer(), p.ErrWriter()); err != nil {
+		if err := w.cloneRepo(ctx, repo, destPath, p.Writer(), p.ErrWriter()); err != nil {
 			return false, false, err
 		}
 		// A fresh clone is already on the configured branch and up to date, so
@@ -602,18 +606,18 @@ func (w *Workspace) syncClone(repo config.Repository, destPath string, opts Sync
 		return false, false, nil
 	}
 
-	skipped, err := w.syncGitRepo(repo, destPath, opts, p)
+	skipped, err := w.syncGitRepo(ctx, repo, destPath, opts, p)
 	return skipped, false, err
 }
 
 // syncGitRepo performs fetch, checkout, and pull on a git repository directory.
 // It reports whether the repository was skipped: a prompt declined the work, a
 // dirty tree blocked it, or it was a dry run.
-func (w *Workspace) syncGitRepo(repo config.Repository, dir string, opts SyncOptions, p *output.SyncPrinter) (bool, error) {
-	currentBranch := gitCurrentBranch(dir)
+func (w *Workspace) syncGitRepo(ctx context.Context, repo config.Repository, dir string, opts SyncOptions, p *output.SyncPrinter) (bool, error) {
+	currentBranch := gitCurrentBranch(ctx, dir)
 	needsCheckout := repo.Branch != "" && currentBranch != repo.Branch
 
-	skipped, err := confirmSync(repo, dir, currentBranch, needsCheckout, opts, p)
+	skipped, err := confirmSync(ctx, repo, dir, currentBranch, needsCheckout, opts, p)
 	if err != nil || skipped {
 		return skipped, err
 	}
@@ -624,7 +628,7 @@ func (w *Workspace) syncGitRepo(repo config.Repository, dir string, opts SyncOpt
 	}
 
 	if opts.Fetch {
-		if err := fetchOrigin(dir, opts, p); err != nil {
+		if err := fetchOrigin(ctx, dir, opts, p); err != nil {
 			return false, err
 		}
 	}
@@ -633,13 +637,13 @@ func (w *Workspace) syncGitRepo(repo config.Repository, dir string, opts SyncOpt
 		if opts.CreateBranchIfMissing && !opts.Fetch {
 			return false, fmt.Errorf("create-branch-if-missing requires fetch")
 		}
-		if err := switchToBranch(dir, repo, currentBranch, opts, p); err != nil {
+		if err := switchToBranch(ctx, dir, repo, currentBranch, opts, p); err != nil {
 			return false, err
 		}
 	}
 
 	if opts.Pull {
-		if err := pullBranch(dir, repo, p); err != nil {
+		if err := pullBranch(ctx, dir, repo, p); err != nil {
 			return false, err
 		}
 	}
@@ -649,10 +653,10 @@ func (w *Workspace) syncGitRepo(repo config.Repository, dir string, opts SyncOpt
 
 // confirmSync applies the two gates that stop a repository before any git
 // command runs: the checkout prompt and a dirty working tree.
-func confirmSync(repo config.Repository, dir, currentBranch string, needsCheckout bool, opts SyncOptions, p *output.SyncPrinter) (bool, error) {
+func confirmSync(ctx context.Context, repo config.Repository, dir, currentBranch string, needsCheckout bool, opts SyncOptions, p *output.SyncPrinter) (bool, error) {
 	// Before prompting, so a repository git cannot inspect fails without first
 	// asking about work that will not happen.
-	dirty, err := git.IsDirty(dir)
+	dirty, err := git.IsDirty(ctx, dir)
 	if err != nil {
 		return false, err
 	}
@@ -727,25 +731,25 @@ func previewSync(repo config.Repository, currentBranch string, needsCheckout boo
 	p.Skip("preview")
 }
 
-func fetchOrigin(dir string, opts SyncOptions, p *output.SyncPrinter) error {
+func fetchOrigin(ctx context.Context, dir string, opts SyncOptions, p *output.SyncPrinter) error {
 	args := []string{"fetch", "origin"}
 	if opts.Prune {
 		args = append(args, "--prune")
 	}
 	p.Action("fetching from origin")
-	if err := git.RunQuiet(dir, args...); err != nil {
+	if err := git.RunQuiet(ctx, dir, args...); err != nil {
 		return fmt.Errorf("fetch: %w", err)
 	}
 	return nil
 }
 
-func switchToBranch(dir string, repo config.Repository, currentBranch string, opts SyncOptions, p *output.SyncPrinter) error {
+func switchToBranch(ctx context.Context, dir string, repo config.Repository, currentBranch string, opts SyncOptions, p *output.SyncPrinter) error {
 	if currentBranch == repo.Branch {
 		p.OK(fmt.Sprintf("already on %s", repo.Branch))
 		return nil
 	}
 	p.Action(fmt.Sprintf("switching %s → %s", currentBranch, repo.Branch))
-	if err := checkoutBranch(dir, repo, opts); err != nil {
+	if err := checkoutBranch(ctx, dir, repo, opts); err != nil {
 		return err
 	}
 	p.OK(fmt.Sprintf("switched to %s", repo.Branch))
@@ -758,19 +762,19 @@ func switchToBranch(dir string, repo config.Repository, currentBranch string, op
 // A fallback that does not work out reports the original checkout failure, not
 // its own: that first error says why the branch would not check out, and the
 // rest are attempts to recover from it.
-func checkoutBranch(dir string, repo config.Repository, opts SyncOptions) error {
-	err := git.RunQuiet(dir, "checkout", repo.Branch)
+func checkoutBranch(ctx context.Context, dir string, repo config.Repository, opts SyncOptions) error {
+	err := git.RunQuiet(ctx, dir, "checkout", repo.Branch)
 	if err == nil {
 		return nil
 	}
 	checkoutFailed := fmt.Errorf("checkout %s: %w", repo.Branch, err)
 
-	remoteExists, rerr := git.RefExists(dir, "refs/remotes/origin/"+repo.Branch)
+	remoteExists, rerr := git.RefExists(ctx, dir, "refs/remotes/origin/"+repo.Branch)
 	if rerr != nil {
 		return checkoutFailed
 	}
 	if remoteExists {
-		if err := git.RunQuiet(dir, "checkout", "-b", repo.Branch, "--track", "origin/"+repo.Branch); err != nil {
+		if err := git.RunQuiet(ctx, dir, "checkout", "-b", repo.Branch, "--track", "origin/"+repo.Branch); err != nil {
 			return checkoutFailed
 		}
 		return nil
@@ -781,11 +785,11 @@ func checkoutBranch(dir string, repo config.Repository, opts SyncOptions) error 
 	}
 	// --create-branch-if-missing is for a missing branch, so a local one that
 	// exists yet refused to check out must not be papered over.
-	localExists, lerr := git.RefExists(dir, "refs/heads/"+repo.Branch)
+	localExists, lerr := git.RefExists(ctx, dir, "refs/heads/"+repo.Branch)
 	if lerr != nil || localExists {
 		return checkoutFailed
 	}
-	if err := git.RunQuiet(dir, "checkout", "-b", repo.Branch); err != nil {
+	if err := git.RunQuiet(ctx, dir, "checkout", "-b", repo.Branch); err != nil {
 		return fmt.Errorf("create branch %s: %w", repo.Branch, err)
 	}
 	return nil
@@ -794,17 +798,17 @@ func checkoutBranch(dir string, repo config.Repository, opts SyncOptions) error 
 // pullBranch pulls the configured branch, or the checked-out one when
 // repos.yaml names none. An undeterminable branch is a failed step, not a
 // failed sync.
-func pullBranch(dir string, repo config.Repository, p *output.SyncPrinter) error {
+func pullBranch(ctx context.Context, dir string, repo config.Repository, p *output.SyncPrinter) error {
 	branch := repo.Branch
 	if branch == "" {
-		branch = gitCurrentBranch(dir)
+		branch = gitCurrentBranch(ctx, dir)
 	}
 	if branch == "" {
 		p.Fail("could not determine branch for pull")
 		return nil
 	}
 	p.Action(fmt.Sprintf("pulling origin/%s", branch))
-	if err := git.RunQuiet(dir, "pull", "origin", branch); err != nil {
+	if err := git.RunQuiet(ctx, dir, "pull", "origin", branch); err != nil {
 		return fmt.Errorf("pull origin/%s: %w", branch, err)
 	}
 	p.OK("up to date")

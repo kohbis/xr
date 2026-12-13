@@ -10,6 +10,7 @@ package github
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"sync"
 
 	"github.com/kohbis/xr/internal/git"
+	"github.com/kohbis/xr/internal/telemetry"
 )
 
 // ErrNotInstalled is returned when gh is not on PATH.
@@ -41,14 +43,19 @@ var (
 	run      = runGH
 )
 
-func runGH(args ...string) ([]byte, error) {
+// runGH runs gh. An exit code in ok is an answer (gh auth token exits 1 when
+// logged out), so a trace does not mark its span as an error; the error is still
+// returned.
+func runGH(ctx context.Context, ok []int, args ...string) ([]byte, error) {
 	if Disabled() {
 		return nil, ErrDisabled
 	}
 	cmd := exec.Command("gh", args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	_, end := telemetry.StartProcess(ctx, cmd, ok...)
 	out, err := cmd.Output()
+	end(err)
 	if err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return nil, fmt.Errorf("gh %s: %s", args[0], msg)
@@ -92,8 +99,8 @@ func DefaultHost() string {
 // LoggedIn reports whether gh has credentials for host, from its own login or
 // from GH_TOKEN / GH_ENTERPRISE_TOKEN. It only reads local state, so it does
 // not reach the network.
-func LoggedIn(host string) bool {
-	_, err := run("auth", "token", "--hostname", host)
+func LoggedIn(ctx context.Context, host string) bool {
+	_, err := run(ctx, []int{1}, "auth", "token", "--hostname", host)
 	return err == nil
 }
 
@@ -149,7 +156,7 @@ var (
 
 // isGitHubHost reports whether gh can talk to host: github.com always, any
 // other host (GitHub Enterprise) when gh has credentials for it.
-func isGitHubHost(host string) bool {
+func isGitHubHost(ctx context.Context, host string) bool {
 	if host == "github.com" {
 		return true
 	}
@@ -158,20 +165,20 @@ func isGitHubHost(host string) bool {
 	if known, ok := hostCache[host]; ok {
 		return known
 	}
-	_, err := run("auth", "token", "--hostname", host)
+	_, err := run(ctx, []int{1}, "auth", "token", "--hostname", host)
 	hostCache[host] = err == nil
 	return err == nil
 }
 
 // RepoFromOrigin returns the GitHub repository the origin remote of the git
 // repository at repoDir points at, or ErrNotGitHub.
-func RepoFromOrigin(repoDir string) (Repo, error) {
-	remote, err := git.RemoteURL(repoDir)
+func RepoFromOrigin(ctx context.Context, repoDir string) (Repo, error) {
+	remote, err := git.RemoteURL(ctx, repoDir)
 	if err != nil {
 		return Repo{}, fmt.Errorf("reading origin: %w", err)
 	}
 	repo, ok := ParseRemote(remote)
-	if !ok || !isGitHubHost(repo.Host) {
+	if !ok || !isGitHubHost(ctx, repo.Host) {
 		return Repo{}, fmt.Errorf("%w: %s", ErrNotGitHub, remote)
 	}
 	return repo, nil

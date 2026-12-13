@@ -1,6 +1,7 @@
 package search
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -312,7 +313,7 @@ func TestSearch_RepoFilter(t *testing.T) {
 		},
 	}
 
-	matches, err := Search(cfg, reposDir, Options{
+	matches, err := Search(t.Context(), cfg, reposDir, Options{
 		Pattern:    "target",
 		RepoFilter: []string{"alpha"},
 	})
@@ -359,7 +360,7 @@ func TestSearch_BuiltinMultiRepo(t *testing.T) {
 		t.Errorf("app: got %d matches, want 1", len(matches))
 	}
 
-	allMatches, err := Search(cfg, reposDir, Options{Pattern: "fmt"})
+	allMatches, err := Search(t.Context(), cfg, reposDir, Options{Pattern: "fmt"})
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
 	}
@@ -389,7 +390,7 @@ func TestSearch_SkipsMissingRepo(t *testing.T) {
 		},
 	}
 
-	matches, err := Search(cfg, "/nonexistent/ws", Options{Pattern: "anything"})
+	matches, err := Search(t.Context(), cfg, "/nonexistent/ws", Options{Pattern: "anything"})
 	if err != nil {
 		t.Fatalf("Search() error = %v", err)
 	}
@@ -434,7 +435,7 @@ func TestSearchBuiltin_FixedStringDoesNotInterpretRegex(t *testing.T) {
 // searchRepo does, so tests do not have to enumerate files themselves.
 func searchBuiltinAll(t *testing.T, repoName, repoPath string, opts Options) ([]Match, error) {
 	t.Helper()
-	files, err := listFiles(repoPath, opts.Glob)
+	files, err := listFiles(t.Context(), repoPath, opts.Glob)
 	if err != nil {
 		return nil, err
 	}
@@ -495,7 +496,7 @@ func searchWithEngine(t *testing.T, useRipgrep bool, repoPath string, opts Optio
 			t.Skip("ripgrep not installed")
 		}
 	}
-	matches, err := searchRepo("repo", repoPath, opts)
+	matches, err := searchRepo(t.Context(), "repo", repoPath, opts)
 	if err != nil {
 		t.Fatalf("searchRepo() error = %v", err)
 	}
@@ -573,7 +574,7 @@ func TestSearchRepo_BatchesLargeFileLists(t *testing.T) {
 	dir := buildParityFixture(t)
 	// Force many ripgrep invocations to prove batching does not lose or
 	// duplicate results.
-	files, err := listFiles(dir, "")
+	files, err := listFiles(t.Context(), dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -626,7 +627,7 @@ func TestSearch_JobsKeepsErrorOrder(t *testing.T) {
 
 	original := searchRepoFunc
 	t.Cleanup(func() { searchRepoFunc = original })
-	searchRepoFunc = func(repoName, _ string, _ Options) ([]Match, error) {
+	searchRepoFunc = func(_ context.Context, repoName, _ string, _ Options) ([]Match, error) {
 		// Later repositories finish first, so completion order is reversed.
 		time.Sleep(time.Duration(len(names)-slices.Index(names, repoName)) * 2 * time.Millisecond)
 		if failing[repoName] {
@@ -647,7 +648,7 @@ func TestSearch_JobsKeepsErrorOrder(t *testing.T) {
 
 	for _, jobs := range []int{1, 2, 5} {
 		var failed, timed []string
-		matches, err := Search(cfg, wsDir, Options{
+		matches, err := Search(t.Context(), cfg, wsDir, Options{
 			Pattern: "needle",
 			Jobs:    jobs,
 			OnRepoSearched: func(repo string, _ time.Duration, err error) {
@@ -680,7 +681,7 @@ func TestSearch_JobsKeepsErrorOrder(t *testing.T) {
 
 func searchSummary(t *testing.T, cfg *config.Config, wsDir string, jobs int) string {
 	t.Helper()
-	matches, err := Search(cfg, wsDir, Options{Pattern: "needle", Jobs: jobs})
+	matches, err := Search(t.Context(), cfg, wsDir, Options{Pattern: "needle", Jobs: jobs})
 	if err != nil {
 		t.Fatalf("Search(jobs=%d) error = %v", jobs, err)
 	}

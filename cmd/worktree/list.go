@@ -58,13 +58,13 @@ Examples:
 			return err
 		}
 
-		entries, err := m.List(repos, listBranch)
+		entries, err := m.List(cmd.Context(), repos, listBranch)
 		if err != nil {
 			return err
 		}
 
 		if listPR {
-			if err := m.AttachPullRequests(entries); err != nil {
+			if err := m.AttachPullRequests(cmd.Context(), entries); err != nil {
 				return err
 			}
 		}

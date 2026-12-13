@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -160,7 +161,7 @@ func TestList_InvalidPatternIsReportedWithoutWorktrees(t *testing.T) {
 
 	// No repository exists on disk, so nothing can match — the malformed
 	// pattern must still be reported instead of silently returning nothing.
-	if _, err := m.List(m.Config.Repositories, "["); err == nil {
+	if _, err := m.List(t.Context(), m.Config.Repositories, "["); err == nil {
 		t.Error("List() with malformed pattern error = nil, want error")
 	}
 }
@@ -257,7 +258,7 @@ func TestAddListRemove(t *testing.T) {
 	m, repo := setupRepo(t)
 	repos := []config.Repository{repo}
 
-	result, err := m.Add("feature/foo", repos, AddOptions{Create: true})
+	result, err := m.Add(t.Context(), "feature/foo", repos, AddOptions{Create: true})
 	if err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
@@ -270,7 +271,7 @@ func TestAddListRemove(t *testing.T) {
 		t.Fatalf("worktree was not checked out at %s: %v", wantPath, err)
 	}
 
-	entries, err := m.List(repos, "")
+	entries, err := m.List(t.Context(), repos, "")
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -281,14 +282,14 @@ func TestAddListRemove(t *testing.T) {
 		t.Errorf("List() = %+v, want api/feature/foo", entries[0])
 	}
 
-	filtered, err := m.List(repos, "feature/*")
+	filtered, err := m.List(t.Context(), repos, "feature/*")
 	if err != nil {
 		t.Fatalf("List(pattern) error = %v", err)
 	}
 	if len(filtered) != 1 {
 		t.Errorf("len(List(\"feature/*\")) = %d, want 1", len(filtered))
 	}
-	none, err := m.List(repos, "bugfix*")
+	none, err := m.List(t.Context(), repos, "bugfix*")
 	if err != nil {
 		t.Fatalf("List(pattern) error = %v", err)
 	}
@@ -296,7 +297,7 @@ func TestAddListRemove(t *testing.T) {
 		t.Errorf("len(List(\"bugfix*\")) = %d, want 0", len(none))
 	}
 
-	removeResult, err := m.Remove(entries, RemoveOptions{})
+	removeResult, err := m.Remove(t.Context(), entries, RemoveOptions{})
 	if err != nil {
 		t.Fatalf("Remove() error = %v", err)
 	}
@@ -319,10 +320,10 @@ func TestAddListRemove(t *testing.T) {
 func addEntry(t *testing.T, m *Manager, repo config.Repository, branch string) Entry {
 	t.Helper()
 	repos := []config.Repository{repo}
-	if _, err := m.Add(branch, repos, AddOptions{Create: true}); err != nil {
+	if _, err := m.Add(t.Context(), branch, repos, AddOptions{Create: true}); err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
-	entries, err := m.List(repos, branch)
+	entries, err := m.List(t.Context(), repos, branch)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("List(%q) = %+v, %v; want one entry", branch, entries, err)
 	}
@@ -344,7 +345,7 @@ func TestRemove_DeleteBranch(t *testing.T) {
 	}
 	entry := addEntry(t, m, repo, "feat-merged")
 
-	result, err := m.Remove([]Entry{entry}, RemoveOptions{DeleteBranch: true})
+	result, err := m.Remove(t.Context(), []Entry{entry}, RemoveOptions{DeleteBranch: true})
 	if err != nil {
 		t.Fatalf("Remove() error = %v", err)
 	}
@@ -375,7 +376,7 @@ func TestRemove_DeleteBranchKeepsMovedBranch(t *testing.T) {
 	runGit(t, entry.Path, "add", "later.txt")
 	runGit(t, entry.Path, "commit", "-m", "later", "--no-gpg-sign")
 
-	result, err := m.Remove([]Entry{entry}, RemoveOptions{DeleteBranch: true})
+	result, err := m.Remove(t.Context(), []Entry{entry}, RemoveOptions{DeleteBranch: true})
 	if err != nil {
 		t.Fatalf("Remove() error = %v", err)
 	}
@@ -399,7 +400,7 @@ func TestRemove_DeleteBranchDryRun(t *testing.T) {
 	}
 	entry := addEntry(t, m, repo, "feat-merged")
 
-	result, err := m.Remove([]Entry{entry}, RemoveOptions{DeleteBranch: true, DryRun: true})
+	result, err := m.Remove(t.Context(), []Entry{entry}, RemoveOptions{DeleteBranch: true, DryRun: true})
 	if err != nil {
 		t.Fatalf("Remove() error = %v", err)
 	}
@@ -417,7 +418,7 @@ func TestRemove_DeleteBranchDryRun(t *testing.T) {
 func TestAdd_MissingBranchWithoutCreate(t *testing.T) {
 	m, repo := setupRepo(t)
 
-	result, err := m.Add("feat-x", []config.Repository{repo}, AddOptions{})
+	result, err := m.Add(t.Context(), "feat-x", []config.Repository{repo}, AddOptions{})
 	if err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
@@ -438,7 +439,7 @@ func TestAdd_ExistingLocalBranch(t *testing.T) {
 	}
 	runGit(t, dir, "branch", "feat-x")
 
-	result, err := m.Add("feat-x", []config.Repository{repo}, AddOptions{})
+	result, err := m.Add(t.Context(), "feat-x", []config.Repository{repo}, AddOptions{})
 	if err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
@@ -451,7 +452,7 @@ func TestAdd_DryRunAndDuplicate(t *testing.T) {
 	m, repo := setupRepo(t)
 	repos := []config.Repository{repo}
 
-	result, err := m.Add("feat-x", repos, AddOptions{Create: true, DryRun: true})
+	result, err := m.Add(t.Context(), "feat-x", repos, AddOptions{Create: true, DryRun: true})
 	if err != nil {
 		t.Fatalf("Add(dry-run) error = %v", err)
 	}
@@ -462,10 +463,10 @@ func TestAdd_DryRunAndDuplicate(t *testing.T) {
 		t.Fatalf("dry run created a worktree: %v", err)
 	}
 
-	if _, err := m.Add("feat-x", repos, AddOptions{Create: true}); err != nil {
+	if _, err := m.Add(t.Context(), "feat-x", repos, AddOptions{Create: true}); err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
-	again, err := m.Add("feat-x", repos, AddOptions{Create: true})
+	again, err := m.Add(t.Context(), "feat-x", repos, AddOptions{Create: true})
 	if err != nil {
 		t.Fatalf("Add() second call error = %v", err)
 	}
@@ -477,7 +478,7 @@ func TestAdd_DryRunAndDuplicate(t *testing.T) {
 func TestAdd_InvalidBranch(t *testing.T) {
 	m, repo := setupRepo(t)
 
-	if _, err := m.Add("../escape", []config.Repository{repo}, AddOptions{Create: true}); err == nil {
+	if _, err := m.Add(t.Context(), "../escape", []config.Repository{repo}, AddOptions{Create: true}); err == nil {
 		t.Error("Add(\"../escape\") error = nil, want error")
 	}
 }
@@ -486,7 +487,7 @@ func TestPrune(t *testing.T) {
 	m, repo := setupRepo(t)
 	repos := []config.Repository{repo}
 
-	if _, err := m.Add("feat-x", repos, AddOptions{Create: true}); err != nil {
+	if _, err := m.Add(t.Context(), "feat-x", repos, AddOptions{Create: true}); err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
 	// Delete the checkout behind git's back, leaving a stale admin entry.
@@ -494,7 +495,7 @@ func TestPrune(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	entries, err := m.List(repos, "")
+	entries, err := m.List(t.Context(), repos, "")
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -503,18 +504,18 @@ func TestPrune(t *testing.T) {
 	}
 
 	// A dry run reports the stale entry without dropping it.
-	preview, err := m.Prune(repos, true)
+	preview, err := m.Prune(t.Context(), repos, true)
 	if err != nil {
 		t.Fatalf("Prune(dry-run) error = %v", err)
 	}
 	if got := preview.Outcomes[0]; got.Status != StatusPreview {
 		t.Fatalf("Prune(dry-run) outcome = %+v, want status %q", got, StatusPreview)
 	}
-	if entries, err := m.List(repos, ""); err != nil || len(entries) != 1 {
+	if entries, err := m.List(t.Context(), repos, ""); err != nil || len(entries) != 1 {
 		t.Fatalf("dry run pruned the entry: entries = %v, err = %v", entries, err)
 	}
 
-	result, err := m.Prune(repos, false)
+	result, err := m.Prune(t.Context(), repos, false)
 	if err != nil {
 		t.Fatalf("Prune() error = %v", err)
 	}
@@ -522,7 +523,7 @@ func TestPrune(t *testing.T) {
 		t.Fatalf("Prune() outcome = %+v, want status %q", got, StatusPruned)
 	}
 
-	entries, err = m.List(repos, "")
+	entries, err = m.List(t.Context(), repos, "")
 	if err != nil {
 		t.Fatalf("List() after prune error = %v", err)
 	}
@@ -531,7 +532,7 @@ func TestPrune(t *testing.T) {
 	}
 
 	// Nothing left to prune must not be reported as a change.
-	again, err := m.Prune(repos, false)
+	again, err := m.Prune(t.Context(), repos, false)
 	if err != nil {
 		t.Fatalf("Prune() second call error = %v", err)
 	}
@@ -551,7 +552,7 @@ func TestAdd_RepoPathEscapesWorktreesDir(t *testing.T) {
 	repo := config.Repository{Name: "escape", Path: "../escape", Type: config.RepoTypeClone}
 
 	target := m.PathFor(repo, "feat-x")
-	result, err := m.Add("feat-x", []config.Repository{repo}, AddOptions{Create: true})
+	result, err := m.Add(t.Context(), "feat-x", []config.Repository{repo}, AddOptions{Create: true})
 	if err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
@@ -592,7 +593,7 @@ func TestAdd_SymlinkedParentEscapesWorktreesDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := m.Add("feat-x", []config.Repository{repo}, AddOptions{Create: true})
+	result, err := m.Add(t.Context(), "feat-x", []config.Repository{repo}, AddOptions{Create: true})
 	if err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
@@ -648,7 +649,7 @@ func TestFinished_Merged(t *testing.T) {
 	repos := []config.Repository{repo}
 
 	for _, branch := range []string{"feat-merged", "feat-x", "feat-wip", "feat-fresh"} {
-		if _, err := m.Add(branch, repos, AddOptions{Create: true}); err != nil {
+		if _, err := m.Add(t.Context(), branch, repos, AddOptions{Create: true}); err != nil {
 			t.Fatalf("Add(%s) error = %v", branch, err)
 		}
 	}
@@ -685,11 +686,11 @@ func TestFinished_Merged(t *testing.T) {
 // finishWorktrees judges the worktrees of repos whose branch matches pattern.
 func finishWorktrees(t *testing.T, m *Manager, repos []config.Repository, pattern string, opts FinishOptions) ([]Finished, []Outcome) {
 	t.Helper()
-	entries, err := m.List(repos, pattern)
+	entries, err := m.List(t.Context(), repos, pattern)
 	if err != nil {
 		t.Fatalf("List(%q) error = %v", pattern, err)
 	}
-	finished, skipped, err := m.Finished(entries, opts)
+	finished, skipped, err := m.Finished(t.Context(), entries, opts)
 	if err != nil {
 		t.Fatalf("Finished(%q, %+v) error = %v", pattern, opts, err)
 	}
@@ -708,7 +709,7 @@ func finishedBranches(finished []Finished) []string {
 func TestFinished_MergedNoOriginIsSkipped(t *testing.T) {
 	m, repo := setupRepo(t)
 	repos := []config.Repository{repo}
-	if _, err := m.Add("feat-x", repos, AddOptions{Create: true}); err != nil {
+	if _, err := m.Add(t.Context(), "feat-x", repos, AddOptions{Create: true}); err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
 
@@ -731,12 +732,12 @@ func TestAttachPullRequests(t *testing.T) {
 	m, repo := setupRepo(t)
 	repos := []config.Repository{repo}
 	for _, b := range []string{"feat-pr", "feat-none", "feat-err"} {
-		if _, err := m.Add(b, repos, AddOptions{Create: true}); err != nil {
+		if _, err := m.Add(t.Context(), b, repos, AddOptions{Create: true}); err != nil {
 			t.Fatalf("Add(%s) error = %v", b, err)
 		}
 	}
 
-	m.FindPullRequest = func(repoDir, branch string) (*github.PullRequest, error) {
+	m.FindPullRequest = func(_ context.Context, repoDir, branch string) (*github.PullRequest, error) {
 		switch branch {
 		case "feat-pr":
 			return &github.PullRequest{Number: 4, State: github.StateOpen}, nil
@@ -746,11 +747,11 @@ func TestAttachPullRequests(t *testing.T) {
 		return nil, nil
 	}
 
-	entries, err := m.List(repos, "")
+	entries, err := m.List(t.Context(), repos, "")
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
-	if err := m.AttachPullRequests(entries); err != nil {
+	if err := m.AttachPullRequests(t.Context(), entries); err != nil {
 		t.Fatalf("AttachPullRequests() error = %v", err)
 	}
 
@@ -772,7 +773,7 @@ func TestAttachPullRequests(t *testing.T) {
 func TestAttachPullRequests_Disabled(t *testing.T) {
 	m, _ := setupRepo(t)
 	t.Setenv(github.DisableEnv, "1")
-	if err := m.AttachPullRequests(nil); !errors.Is(err, github.ErrDisabled) {
+	if err := m.AttachPullRequests(t.Context(), nil); !errors.Is(err, github.ErrDisabled) {
 		t.Errorf("AttachPullRequests() with %s set = %v, want ErrDisabled", github.DisableEnv, err)
 	}
 }
@@ -803,7 +804,7 @@ func TestFinished_PullRequests(t *testing.T) {
 	repos := []config.Repository{repo}
 	branches := []string{"feat-merged", "feat-x", "feat-wip", "feat-closed", "feat-closed-moved", "feat-pr", "feat-open", "feat-none", "feat-err"}
 	for _, b := range branches {
-		if _, err := m.Add(b, repos, AddOptions{Create: true}); err != nil {
+		if _, err := m.Add(t.Context(), b, repos, AddOptions{Create: true}); err != nil {
 			t.Fatalf("Add(%s) error = %v", b, err)
 		}
 		commitFile(t, m.PathFor(repo, b), b+".txt")
@@ -820,7 +821,7 @@ func TestFinished_PullRequests(t *testing.T) {
 	commitFile(t, m.PathFor(repo, "feat-closed-moved"), "more.txt")
 
 	var lookedUp []string
-	m.FindPullRequest = func(_, branch string) (*github.PullRequest, error) {
+	m.FindPullRequest = func(_ context.Context, _, branch string) (*github.PullRequest, error) {
 		lookedUp = append(lookedUp, branch)
 		switch branch {
 		case "feat-merged":
@@ -921,7 +922,7 @@ func TestAdd_CreateStartsFromOrigin(t *testing.T) {
 	runGit(t, clone, "branch", "-q", "-D", "tmp")
 	originMain := gitOutput(t, clone, "rev-parse", "origin/main")
 
-	result, err := m.Add("feat-x", repos, AddOptions{Create: true})
+	result, err := m.Add(t.Context(), "feat-x", repos, AddOptions{Create: true})
 	if err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
@@ -956,7 +957,7 @@ func TestDefaultBase(t *testing.T) {
 			if tt.setup != nil {
 				tt.setup(t)
 			}
-			got, err := defaultBase(clone, config.Repository{Name: "api", Branch: tt.branch})
+			got, err := defaultBase(t.Context(), clone, config.Repository{Name: "api", Branch: tt.branch})
 			if err != nil {
 				t.Fatalf("defaultBase() error = %v", err)
 			}
@@ -990,7 +991,7 @@ func TestBranches(t *testing.T) {
 	mergedHead := newBranch(t, clone, "feat-merged")
 	newBranch(t, clone, "local-only")
 	newBranch(t, clone, "feat-x-followup")
-	if _, err := m.Add("feat-x-followup", repos, AddOptions{}); err != nil {
+	if _, err := m.Add(t.Context(), "feat-x-followup", repos, AddOptions{}); err != nil {
 		t.Fatalf("Add() error = %v", err)
 	}
 	// main is now checked out nowhere, so only origin/HEAD keeps it.
@@ -1008,7 +1009,7 @@ func TestBranches(t *testing.T) {
 		{pattern: "feat-x*", want: []Entry{{Repo: "api", Branch: "feat-x", Head: xHead}}},
 	}
 	for _, tt := range tests {
-		got, err := m.Branches(repos, tt.pattern)
+		got, err := m.Branches(t.Context(), repos, tt.pattern)
 		if err != nil {
 			t.Fatalf("Branches(%q) error = %v", tt.pattern, err)
 		}
@@ -1017,7 +1018,7 @@ func TestBranches(t *testing.T) {
 		}
 	}
 
-	if _, err := m.Branches(repos, "["); err == nil {
+	if _, err := m.Branches(t.Context(), repos, "["); err == nil {
 		t.Error("Branches() with a malformed pattern: error = nil")
 	}
 }
@@ -1041,7 +1042,7 @@ func TestFinished_Branches(t *testing.T) {
 	runGit(t, clone, "push", "-q", "origin", "main")
 	runGit(t, clone, "fetch", "-q", "origin")
 
-	m.FindPullRequest = func(_, branch string) (*github.PullRequest, error) {
+	m.FindPullRequest = func(_ context.Context, _, branch string) (*github.PullRequest, error) {
 		switch branch {
 		case "feat-merged":
 			return &github.PullRequest{Number: 1, State: github.StateMerged, Head: mergedTip}, nil
@@ -1055,11 +1056,11 @@ func TestFinished_Branches(t *testing.T) {
 		return nil, nil
 	}
 
-	entries, err := m.Branches(repos, "")
+	entries, err := m.Branches(t.Context(), repos, "")
 	if err != nil {
 		t.Fatalf("Branches() error = %v", err)
 	}
-	finished, skipped, err := m.Finished(entries, FinishOptions{Merged: true, PRMerged: true, Closed: true})
+	finished, skipped, err := m.Finished(t.Context(), entries, FinishOptions{Merged: true, PRMerged: true, Closed: true})
 	if err != nil {
 		t.Fatalf("Finished() error = %v", err)
 	}
@@ -1087,7 +1088,7 @@ func TestDeleteBranches(t *testing.T) {
 	for _, b := range []string{"feat-merged", "feat-closed", "feat-wip"} {
 		runGit(t, dir, "branch", b)
 	}
-	entries, err := m.Branches([]config.Repository{repo}, "feat-*")
+	entries, err := m.Branches(t.Context(), []config.Repository{repo}, "feat-*")
 	if err != nil || len(entries) != 3 {
 		t.Fatalf("Branches() = %+v, %v; want three entries", entries, err)
 	}
@@ -1096,7 +1097,7 @@ func TestDeleteBranches(t *testing.T) {
 	commitFile(t, dir, "later.txt")
 	runGit(t, dir, "checkout", "-q", "-")
 
-	preview := m.DeleteBranches(entries, true)
+	preview := m.DeleteBranches(t.Context(), entries, true)
 	for _, o := range preview.Outcomes {
 		if o.Status != StatusPreview {
 			t.Errorf("dry run outcome = %+v, want a preview", o)
@@ -1106,7 +1107,7 @@ func TestDeleteBranches(t *testing.T) {
 		}
 	}
 
-	result := m.DeleteBranches(entries, false)
+	result := m.DeleteBranches(t.Context(), entries, false)
 	status := map[string]string{}
 	for _, o := range result.Outcomes {
 		status[o.Branch] = o.Status
@@ -1179,7 +1180,7 @@ func TestResultByRepoDuration(t *testing.T) {
 func TestTimed(t *testing.T) {
 	// timed does not branch on status: a skipped or preview outcome still took
 	// the time to decide.
-	if got := timed(func() Outcome { return Outcome{Status: StatusSkipped} }); got.Duration == nil {
+	if got := timed(t.Context(), "api", func(context.Context) Outcome { return Outcome{Status: StatusSkipped} }); got.Duration == nil {
 		t.Error("timed() has no duration")
 	}
 }

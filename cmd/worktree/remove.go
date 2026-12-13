@@ -47,7 +47,7 @@ Examples:
 			return err
 		}
 
-		entries, err := m.List(repos, pattern)
+		entries, err := m.List(cmd.Context(), repos, pattern)
 		if err != nil {
 			return err
 		}
@@ -80,7 +80,7 @@ Examples:
 			}
 		}
 
-		result, err := m.Remove(entries, wt.RemoveOptions{Force: removeForce, DryRun: removeDryRun})
+		result, err := m.Remove(cmd.Context(), entries, wt.RemoveOptions{Force: removeForce, DryRun: removeDryRun})
 		if err != nil {
 			return err
 		}

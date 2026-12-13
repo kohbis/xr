@@ -66,7 +66,7 @@ func TestListFiles_NonGitDirectorySkipsGitDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	files, err := listFiles(dir, "")
+	files, err := listFiles(t.Context(), dir, "")
 	if err != nil {
 		t.Fatalf("listFiles() error = %v", err)
 	}

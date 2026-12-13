@@ -33,7 +33,7 @@ func TestSearchPattern_MatchesAcrossRepos(t *testing.T) {
 		},
 	}
 
-	result, err := SearchPattern(cfg, reposDir, "version", nil, 1)
+	result, err := SearchPattern(t.Context(), cfg, reposDir, "version", nil, 1)
 	if err != nil {
 		t.Fatalf("SearchPattern() error = %v", err)
 	}
@@ -71,7 +71,7 @@ func TestSearchPattern_KeepsConfigurationOrder(t *testing.T) {
 	cfg := &config.Config{Workspace: "./repos", Repositories: repos}
 
 	for range 5 {
-		result, err := SearchPattern(cfg, reposDir, "needle", nil, 1)
+		result, err := SearchPattern(t.Context(), cfg, reposDir, "needle", nil, 1)
 		if err != nil {
 			t.Fatalf("SearchPattern() error = %v", err)
 		}
@@ -118,7 +118,7 @@ func TestSearchPattern_SkipsGitDirAndIgnoredFiles(t *testing.T) {
 		Repositories: []config.Repository{{Name: "proj", Path: "proj", Type: config.RepoTypeClone}},
 	}
 
-	result, err := SearchPattern(cfg, reposDir, "needle", nil, 1)
+	result, err := SearchPattern(t.Context(), cfg, reposDir, "needle", nil, 1)
 	if err != nil {
 		t.Fatalf("SearchPattern() error = %v", err)
 	}
@@ -129,7 +129,7 @@ func TestSearchPattern_SkipsGitDirAndIgnoredFiles(t *testing.T) {
 		t.Errorf("matches = %+v, want only main.go", result[0].Matches)
 	}
 
-	comparisons, _, err := CompareFile(cfg, reposDir, "out.txt", nil, 1)
+	comparisons, _, err := CompareFile(t.Context(), cfg, reposDir, "out.txt", nil, 1)
 	if err != nil {
 		t.Fatalf("CompareFile() error = %v", err)
 	}
@@ -144,7 +144,7 @@ func TestSearchPattern_InvalidRegex(t *testing.T) {
 		Repositories: []config.Repository{},
 	}
 
-	_, err := SearchPattern(cfg, "/tmp", "[invalid", nil, 1)
+	_, err := SearchPattern(t.Context(), cfg, "/tmp", "[invalid", nil, 1)
 	if err == nil {
 		t.Fatal("SearchPattern() expected error for invalid regex, got nil")
 	}
@@ -171,7 +171,7 @@ func TestSearchPattern_SkipsHiddenFiles(t *testing.T) {
 		},
 	}
 
-	result, err := SearchPattern(cfg, reposDir, "secret", nil, 1)
+	result, err := SearchPattern(t.Context(), cfg, reposDir, "secret", nil, 1)
 	if err != nil {
 		t.Fatalf("SearchPattern() error = %v", err)
 	}
@@ -189,7 +189,7 @@ func TestSearchPattern_SkipsMissingRepo(t *testing.T) {
 		},
 	}
 
-	result, err := SearchPattern(cfg, "/tmp/nonexistent-ws", "anything", nil, 1)
+	result, err := SearchPattern(t.Context(), cfg, "/tmp/nonexistent-ws", "anything", nil, 1)
 	if err != nil {
 		t.Fatalf("SearchPattern() error = %v", err)
 	}
@@ -222,7 +222,7 @@ func TestCompareFile_TwoReposWithSameFile(t *testing.T) {
 		},
 	}
 
-	comparisons, timings, err := CompareFile(cfg, reposDir, "Makefile", nil, 1)
+	comparisons, timings, err := CompareFile(t.Context(), cfg, reposDir, "Makefile", nil, 1)
 	if err != nil {
 		t.Fatalf("CompareFile() error = %v", err)
 	}
@@ -256,7 +256,7 @@ func TestCompareFile_SingleRepoNoComparison(t *testing.T) {
 		},
 	}
 
-	comparisons, _, err := CompareFile(cfg, reposDir, "file.txt", nil, 1)
+	comparisons, _, err := CompareFile(t.Context(), cfg, reposDir, "file.txt", nil, 1)
 	if err != nil {
 		t.Fatalf("CompareFile() error = %v", err)
 	}
@@ -289,7 +289,7 @@ func TestCompareFile_NestedFiles(t *testing.T) {
 		},
 	}
 
-	comparisons, _, err := CompareFile(cfg, reposDir, "app.conf", nil, 1)
+	comparisons, _, err := CompareFile(t.Context(), cfg, reposDir, "app.conf", nil, 1)
 	if err != nil {
 		t.Fatalf("CompareFile() error = %v", err)
 	}
@@ -320,7 +320,7 @@ func TestCompareFile_FileNotFound(t *testing.T) {
 		},
 	}
 
-	comparisons, _, err := CompareFile(cfg, reposDir, "nonexistent.txt", nil, 1)
+	comparisons, _, err := CompareFile(t.Context(), cfg, reposDir, "nonexistent.txt", nil, 1)
 	if err != nil {
 		t.Fatalf("CompareFile() error = %v", err)
 	}
@@ -348,7 +348,7 @@ func TestSearchPattern_RegexMatch(t *testing.T) {
 		},
 	}
 
-	result, err := SearchPattern(cfg, reposDir, `func\s+\w+`, nil, 1)
+	result, err := SearchPattern(t.Context(), cfg, reposDir, `func\s+\w+`, nil, 1)
 	if err != nil {
 		t.Fatalf("SearchPattern() error = %v", err)
 	}
@@ -378,7 +378,7 @@ func TestSearchPattern_LineNumbers(t *testing.T) {
 		},
 	}
 
-	result, err := SearchPattern(cfg, reposDir, "target", nil, 1)
+	result, err := SearchPattern(t.Context(), cfg, reposDir, "target", nil, 1)
 	if err != nil {
 		t.Fatalf("SearchPattern() error = %v", err)
 	}
@@ -399,7 +399,7 @@ func TestDiffFiles_IdenticalContent(t *testing.T) {
 	f1 := RepoFile{Repo: "a", Path: "file.txt", Content: "same content\n"}
 	f2 := RepoFile{Repo: "b", Path: "file.txt", Content: "same content\n"}
 
-	result, err := DiffFiles(f1, f2)
+	result, err := DiffFiles(t.Context(), f1, f2)
 	if err != nil {
 		t.Fatalf("DiffFiles() error = %v", err)
 	}
@@ -413,7 +413,7 @@ func TestDiffFiles_DifferentContent(t *testing.T) {
 	f1 := RepoFile{Repo: "a", Path: "file.txt", Content: "line1\nline2\n"}
 	f2 := RepoFile{Repo: "b", Path: "file.txt", Content: "line1\nchanged\n"}
 
-	result, err := DiffFiles(f1, f2)
+	result, err := DiffFiles(t.Context(), f1, f2)
 	if err != nil {
 		t.Fatalf("DiffFiles() error = %v", err)
 	}
@@ -460,7 +460,7 @@ func TestGitDiff_RespectsRepoFilter(t *testing.T) {
 		},
 	}
 
-	results := GitDiff(cfg, reposDir, []string{"alpha"}, nil, 1)
+	results := GitDiff(t.Context(), cfg, reposDir, []string{"alpha"}, nil, 1)
 	if len(results) != 1 {
 		t.Fatalf("got %d results, want 1 (beta excluded by filter): %+v", len(results), results)
 	}
@@ -484,7 +484,7 @@ func TestGitDiff_ReportsErrorForNonGitDir(t *testing.T) {
 		Workspace:    "./repos",
 		Repositories: []config.Repository{{Name: "plain", Path: "plain", Type: config.RepoTypeClone}},
 	}
-	results := GitDiff(cfg, reposDir, nil, nil, 1)
+	results := GitDiff(t.Context(), cfg, reposDir, nil, nil, 1)
 	if len(results) != 1 || results[0].Error == "" {
 		t.Fatalf("expected an error result for a non-git directory, got %+v", results)
 	}
@@ -502,7 +502,7 @@ func TestSearchHistoryResults_ReportsErrorForNonGitDir(t *testing.T) {
 		Workspace:    "./repos",
 		Repositories: []config.Repository{{Name: "plain", Path: "plain", Type: config.RepoTypeClone}},
 	}
-	results, err := SearchHistoryResults(cfg, reposDir, "fix", nil, 1)
+	results, err := SearchHistoryResults(t.Context(), cfg, reposDir, "fix", nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +560,7 @@ func TestJobsDoNotChangeResults(t *testing.T) {
 
 	modes := map[string]func(jobs int) string{
 		"pattern": func(jobs int) string {
-			results, err := SearchPattern(cfg, reposDir, "version", nil, jobs)
+			results, err := SearchPattern(t.Context(), cfg, reposDir, "version", nil, jobs)
 			if err != nil {
 				t.Fatalf("SearchPattern(jobs=%d) error = %v", jobs, err)
 			}
@@ -574,7 +574,7 @@ func TestJobsDoNotChangeResults(t *testing.T) {
 			return strings.Join(lines, "\n")
 		},
 		"file": func(jobs int) string {
-			comparisons, _, err := CompareFile(cfg, reposDir, "config.txt", nil, jobs)
+			comparisons, _, err := CompareFile(t.Context(), cfg, reposDir, "config.txt", nil, jobs)
 			if err != nil {
 				t.Fatalf("CompareFile(jobs=%d) error = %v", jobs, err)
 			}
@@ -587,7 +587,7 @@ func TestJobsDoNotChangeResults(t *testing.T) {
 			return strings.Join(lines, "\n")
 		},
 		"history": func(jobs int) string {
-			results, err := SearchHistoryResults(cfg, reposDir, "fix", nil, jobs)
+			results, err := SearchHistoryResults(t.Context(), cfg, reposDir, "fix", nil, jobs)
 			if err != nil {
 				t.Fatalf("SearchHistoryResults(jobs=%d) error = %v", jobs, err)
 			}
@@ -599,7 +599,7 @@ func TestJobsDoNotChangeResults(t *testing.T) {
 		},
 		"git diff": func(jobs int) string {
 			var lines []string
-			for _, r := range GitDiff(cfg, reposDir, nil, nil, jobs) {
+			for _, r := range GitDiff(t.Context(), cfg, reposDir, nil, nil, jobs) {
 				lines = append(lines, r.Repo+":"+r.Error)
 			}
 			return strings.Join(lines, "\n")

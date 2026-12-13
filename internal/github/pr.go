@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -56,8 +57,8 @@ type ghStatus struct {
 // LatestPullRequest returns the most recently created pull request whose head
 // is branch of repo itself, in any state, or nil when there is none. Pull
 // requests from forks that happen to use the same branch name are ignored.
-func LatestPullRequest(repo Repo, branch string) (*PullRequest, error) {
-	out, err := run("pr", "list",
+func LatestPullRequest(ctx context.Context, repo Repo, branch string) (*PullRequest, error) {
+	out, err := run(ctx, nil, "pr", "list",
 		"--repo", repo.String(),
 		"--head", branch,
 		"--state", "all",
@@ -91,12 +92,12 @@ func LatestPullRequest(repo Repo, branch string) (*PullRequest, error) {
 
 // LatestPullRequestFor is LatestPullRequest for the GitHub repository the
 // origin of the git repository at repoDir points at.
-func LatestPullRequestFor(repoDir, branch string) (*PullRequest, error) {
-	repo, err := RepoFromOrigin(repoDir)
+func LatestPullRequestFor(ctx context.Context, repoDir, branch string) (*PullRequest, error) {
+	repo, err := RepoFromOrigin(ctx, repoDir)
 	if err != nil {
 		return nil, err
 	}
-	return LatestPullRequest(repo, branch)
+	return LatestPullRequest(ctx, repo, branch)
 }
 
 // summarizeChecks folds status checks into one word: failing when any failed,

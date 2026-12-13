@@ -1,6 +1,7 @@
 package structure
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -58,7 +59,7 @@ func newGitIgnoreChecker(root string) *gitIgnoreChecker {
 	}
 }
 
-func (c *gitIgnoreChecker) isIgnored(relPath string, isDir bool) bool {
+func (c *gitIgnoreChecker) isIgnored(ctx context.Context, relPath string, isDir bool) bool {
 	if c == nil {
 		return false
 	}
@@ -72,7 +73,7 @@ func (c *gitIgnoreChecker) isIgnored(relPath string, isDir bool) bool {
 		return v
 	}
 
-	ignored, err := git.CheckIgnore(c.root, key)
+	ignored, err := git.CheckIgnore(ctx, c.root, key)
 	if err != nil {
 		ignored = false
 	}
@@ -80,7 +81,7 @@ func (c *gitIgnoreChecker) isIgnored(relPath string, isDir bool) bool {
 	return ignored
 }
 
-func AnalyzeRepo(name, repoPath string, maxDepth int) (*RepoInfo, error) {
+func AnalyzeRepo(ctx context.Context, name, repoPath string, maxDepth int) (*RepoInfo, error) {
 	info := &RepoInfo{
 		Name: name,
 		Path: repoPath,
@@ -91,10 +92,10 @@ func AnalyzeRepo(name, repoPath string, maxDepth int) (*RepoInfo, error) {
 	fileCount := 0
 	language := ""
 
-	branch, commit, dirty := gitSummary(repoPath)
+	branch, commit, dirty := gitSummary(ctx, repoPath)
 
 	ignore := newGitIgnoreChecker(repoPath)
-	err := walkDir(repoPath, root, repoPath, ignore, 0, maxDepth, &fileCount, &lastMod, &language)
+	err := walkDir(ctx, repoPath, root, repoPath, ignore, 0, maxDepth, &fileCount, &lastMod, &language)
 	if err != nil {
 		return nil, err
 	}
@@ -110,19 +111,19 @@ func AnalyzeRepo(name, repoPath string, maxDepth int) (*RepoInfo, error) {
 	return info, nil
 }
 
-func gitSummary(repoPath string) (branch string, commit string, dirty bool) {
+func gitSummary(ctx context.Context, repoPath string) (branch string, commit string, dirty bool) {
 	// If this isn't a git repo, just return empty metadata.
 	if _, err := os.Stat(filepath.Join(repoPath, ".git")); err != nil {
 		return "", "", false
 	}
 
-	branch, _ = git.CurrentBranch(repoPath)
-	commit, _ = git.ShortCommit(repoPath)
-	dirty, _ = git.IsDirty(repoPath)
+	branch, _ = git.CurrentBranch(ctx, repoPath)
+	commit, _ = git.ShortCommit(ctx, repoPath)
+	dirty, _ = git.IsDirty(ctx, repoPath)
 	return branch, commit, dirty
 }
 
-func walkDir(dirPath string, node *Node, rootPath string, ignore *gitIgnoreChecker, depth, maxDepth int, fileCount *int, lastMod *time.Time, language *string) error {
+func walkDir(ctx context.Context, dirPath string, node *Node, rootPath string, ignore *gitIgnoreChecker, depth, maxDepth int, fileCount *int, lastMod *time.Time, language *string) error {
 	if maxDepth > 0 && depth >= maxDepth {
 		return nil
 	}
@@ -148,7 +149,7 @@ func walkDir(dirPath string, node *Node, rootPath string, ignore *gitIgnoreCheck
 		}
 
 		rel, err := filepath.Rel(rootPath, filepath.Join(dirPath, name))
-		if err == nil && ignore.isIgnored(rel, entry.IsDir()) {
+		if err == nil && ignore.isIgnored(ctx, rel, entry.IsDir()) {
 			continue
 		}
 
@@ -169,7 +170,7 @@ func walkDir(dirPath string, node *Node, rootPath string, ignore *gitIgnoreCheck
 		}
 
 		if entry.IsDir() {
-			if err := walkDir(childPath, child, rootPath, ignore, depth+1, maxDepth, fileCount, lastMod, language); err != nil {
+			if err := walkDir(ctx, childPath, child, rootPath, ignore, depth+1, maxDepth, fileCount, lastMod, language); err != nil {
 				continue
 			}
 		} else {

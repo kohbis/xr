@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -34,8 +35,8 @@ type ghRepo struct {
 // on the host gh targets (github.com, or GH_HOST), sorted by name. Archived
 // repositories and forks are left out. truncated reports that the listing
 // stopped at its limit.
-func ListRepos(owner string) (repos []RemoteRepo, truncated bool, err error) {
-	out, err := run("repo", "list", owner,
+func ListRepos(ctx context.Context, owner string) (repos []RemoteRepo, truncated bool, err error) {
+	out, err := run(ctx, nil, "repo", "list", owner,
 		"--limit", strconv.Itoa(listLimit),
 		"--no-archived", "--source",
 		"--json", "name,url,sshUrl,defaultBranchRef")

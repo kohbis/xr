@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -28,25 +29,54 @@ var rootCmd = &cobra.Command{
 Define repositories in repos.yaml and use xr to search, view, and compare across them.
 
 Environment:
+  OTEL_EXPORTER_OTLP_ENDPOINT
+             set to export traces: xr records one span per command, per
+             repository and per git / gh / rg / diff / exec process. The other
+             OTEL_* variables for traces are honored (OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
+             _HEADERS, _TIMEOUT, OTEL_SERVICE_NAME, OTEL_RESOURCE_ATTRIBUTES,
+             OTEL_SDK_DISABLED). A failed export prints one line to stderr and
+             never changes the exit status
+  OTEL_TRACES_EXPORTER
+             any value but otlp turns tracing off; otlp makes xr warn when it
+             cannot export (unset: silent)
+  OTEL_EXPORTER_OTLP_PROTOCOL
+             only OTLP over http is supported (http/json, http/protobuf, both
+             sent as JSON); grpc exports nothing
+  XR_OTEL_*  every OTEL_* variable above can be set with this prefix. If any
+             XR_OTEL_* variable is set, xr reads only XR_OTEL_* and ignores
+             OTEL_*. Use it where OTEL_* does not reach xr (Claude Code does
+             not pass OTEL_* to Bash commands): put
+             XR_OTEL_EXPORTER_OTLP_ENDPOINT in settings.json env
+  TRACEPARENT
+             joins xr's spans to the caller's trace, and xr exec passes the
+             span of the command it runs to that command
+  XR_OTEL_LOG_DETAILS
+             set to 1 to record each process's full command line
   XR_NO_GH   set to 1 to keep xr from running gh: the flags that read GitHub
              (worktree list --pr, worktree prune --pr-merged / --closed,
              branch prune --pr-merged / --closed, repo import --github) then
              fail, and nothing else changes`,
-	PersistentPreRun: func(_ *cobra.Command, _ []string) {
+	PersistentPreRun: func(cmd *cobra.Command, _ []string) {
 		output.BeginCommand()
 		output.SetColorEnabled(!noColor)
+		startTrace(cmd)
 	},
 }
 
 func Execute() {
+	code := 0
 	if err := execute(); err != nil {
+		code = 1
 		// The command already reported the failure in its own output.
-		if code, ok := exitcode.From(err); ok {
-			os.Exit(code)
+		if c, ok := exitcode.From(err); ok {
+			code = c
+		} else {
+			fmt.Fprintln(os.Stderr, err)
 		}
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
 	}
+	// Export before exiting: os.Exit would drop the unsent spans.
+	finishTrace(code)
+	os.Exit(code)
 }
 
 func execute() error {
@@ -55,7 +85,7 @@ func execute() error {
 	// Every subcommand is registered by now: package init functions run before
 	// main, and cobra adds its own completion command in InitDefaultCompletionCmd.
 	shellcomp.OfferFlags(rootCmd)
-	return rootCmd.Execute()
+	return rootCmd.ExecuteContext(context.Background())
 }
 
 // SetVersion sets rootCmd.Version for Cobra's --version / -v (see spf13/cobra Command.Version).

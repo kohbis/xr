@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -23,8 +24,8 @@ type Snapshot struct {
 	Status        string
 }
 
-func IsDirty(repoPath string) (bool, error) {
-	flags, err := gitWorktreeState(repoPath)
+func IsDirty(ctx context.Context, repoPath string) (bool, error) {
+	flags, err := gitWorktreeState(ctx, repoPath)
 	if err != nil {
 		return false, err
 	}
@@ -37,12 +38,12 @@ type worktreeFlags struct {
 	hasModified  bool
 }
 
-func Inspect(repoPath string) (*Snapshot, error) {
+func Inspect(ctx context.Context, repoPath string) (*Snapshot, error) {
 	if _, err := os.Stat(repoPath); err != nil {
 		return nil, err
 	}
 
-	isWorktree, err := isGitWorktree(repoPath)
+	isWorktree, err := isGitWorktree(ctx, repoPath)
 	if err != nil {
 		return nil, err
 	}
@@ -50,12 +51,12 @@ func Inspect(repoPath string) (*Snapshot, error) {
 		return nil, fmt.Errorf("not a git worktree")
 	}
 
-	currentBranch, err := gitCurrentBranch(repoPath)
+	currentBranch, err := gitCurrentBranch(ctx, repoPath)
 	if err != nil {
 		return nil, err
 	}
 
-	status, err := buildStatus(repoPath)
+	status, err := buildStatus(ctx, repoPath)
 	if err != nil {
 		return nil, err
 	}
@@ -69,21 +70,21 @@ func Inspect(repoPath string) (*Snapshot, error) {
 	}, nil
 }
 
-func buildStatus(repoPath string) (string, error) {
-	flags, err := gitWorktreeState(repoPath)
+func buildStatus(ctx context.Context, repoPath string) (string, error) {
+	flags, err := gitWorktreeState(ctx, repoPath)
 	if err != nil {
 		return "", err
 	}
 
-	hasHead, err := gitHasHead(repoPath)
+	hasHead, err := gitHasHead(ctx, repoPath)
 	if err != nil {
 		return "", err
 	}
-	hasStash, err := gitHasStash(repoPath)
+	hasStash, err := gitHasStash(ctx, repoPath)
 	if err != nil {
 		return "", err
 	}
-	upstreamMark, err := gitUpstreamMark(repoPath)
+	upstreamMark, err := gitUpstreamMark(ctx, repoPath)
 	if err != nil {
 		return "", err
 	}
@@ -111,8 +112,8 @@ func composeStatus(flags worktreeFlags, hasHead bool, hasStash bool, upstreamMar
 	return status
 }
 
-func gitWorktreeState(repoPath string) (worktreeFlags, error) {
-	out, err := RunOutput(repoPath, "status", "--porcelain")
+func gitWorktreeState(ctx context.Context, repoPath string) (worktreeFlags, error) {
+	out, err := RunOutput(ctx, repoPath, "status", "--porcelain")
 	if err != nil {
 		return worktreeFlags{}, err
 	}

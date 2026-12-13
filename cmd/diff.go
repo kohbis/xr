@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -57,8 +58,8 @@ var diffFileCmd = &cobra.Command{
 	Use:   "file <path>",
 	Short: "Compare a file path across repositories",
 	Args:  cobra.ExactArgs(1),
-	RunE: func(_ *cobra.Command, args []string) error {
-		return runDiffFile(args[0])
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runDiffFile(cmd.Context(), args[0])
 	},
 }
 
@@ -97,7 +98,7 @@ func registerDiffOutputFlags(cmd *cobra.Command) {
 // loadDiffWorkspace also validates --jobs, since every diff mode goes through
 // it before scanning repositories. The returned filter is what the diff
 // functions apply as --repo: with --worktree it is already applied.
-func loadDiffWorkspace() (*config.Config, string, []string, error) {
+func loadDiffWorkspace(ctx context.Context) (*config.Config, string, []string, error) {
 	if err := parallel.ValidateJobs(diffJobs); err != nil {
 		return nil, "", nil, err
 	}
@@ -106,7 +107,7 @@ func loadDiffWorkspace() (*config.Config, string, []string, error) {
 		return nil, "", nil, err
 	}
 	cfg = cfg.WithTags(diffTags)
-	return resolveTargets(cfg, diffRepo, diffWorktree)
+	return resolveTargets(ctx, cfg, diffRepo, diffWorktree)
 }
 
 // scanRepoResult classifies one repository of a diff scan. okStatus is the
@@ -146,12 +147,12 @@ func runDiffGit(cmd *cobra.Command, args []string) error {
 	if diffJSON || diffReport != "" {
 		return fmt.Errorf("--json/--report is not supported for git diff mode")
 	}
-	cfg, wsDir, repoFilter, err := loadDiffWorkspace()
+	cfg, wsDir, repoFilter, err := loadDiffWorkspace(cmd.Context())
 	if err != nil {
 		return err
 	}
 	failed := 0
-	for _, r := range diff.GitDiff(cfg, wsDir, repoFilter, args, diffJobs) {
+	for _, r := range diff.GitDiff(cmd.Context(), cfg, wsDir, repoFilter, args, diffJobs) {
 		output.PrintRepoHeader(r.Repo)
 		fmt.Print(r.Output)
 		if r.Error != "" {
@@ -171,13 +172,13 @@ func fileRepoResults(timings []diff.RepoTiming) []output.RepoResult {
 	return repos
 }
 
-func runDiffFile(path string) error {
-	cfg, wsDir, repoFilter, err := loadDiffWorkspace()
+func runDiffFile(ctx context.Context, path string) error {
+	cfg, wsDir, repoFilter, err := loadDiffWorkspace(ctx)
 	if err != nil {
 		return err
 	}
 
-	comparisons, timings, err := diff.CompareFile(cfg, wsDir, path, repoFilter, diffJobs)
+	comparisons, timings, err := diff.CompareFile(ctx, cfg, wsDir, path, repoFilter, diffJobs)
 	if err != nil {
 		return fmt.Errorf("comparing files: %w", err)
 	}
@@ -195,7 +196,7 @@ func runDiffFile(path string) error {
 			for i, rf := range comp.Repos {
 				fmt.Printf("\n  [%s] %s\n", rf.Repo, rf.Path)
 				if i > 0 {
-					diffOut, err := diff.DiffFiles(comp.Repos[i-1], rf)
+					diffOut, err := diff.DiffFiles(ctx, comp.Repos[i-1], rf)
 					if err != nil {
 						output.PrintWarning(fmt.Sprintf("diff error: %v", err))
 						continue
@@ -216,12 +217,12 @@ func runDiffFile(path string) error {
 }
 
 func runDiffPattern(cmd *cobra.Command, pattern string) error {
-	cfg, wsDir, repoFilter, err := loadDiffWorkspace()
+	cfg, wsDir, repoFilter, err := loadDiffWorkspace(cmd.Context())
 	if err != nil {
 		return err
 	}
 
-	results, err := diff.SearchPattern(cfg, wsDir, pattern, repoFilter, diffJobs)
+	results, err := diff.SearchPattern(cmd.Context(), cfg, wsDir, pattern, repoFilter, diffJobs)
 	if err != nil {
 		return fmt.Errorf("searching pattern: %w", err)
 	}
@@ -271,12 +272,12 @@ func runDiffPattern(cmd *cobra.Command, pattern string) error {
 }
 
 func runDiffHistory(cmd *cobra.Command, query string) error {
-	cfg, wsDir, repoFilter, err := loadDiffWorkspace()
+	cfg, wsDir, repoFilter, err := loadDiffWorkspace(cmd.Context())
 	if err != nil {
 		return err
 	}
 
-	history, err := diff.SearchHistoryResults(cfg, wsDir, query, repoFilter, diffJobs)
+	history, err := diff.SearchHistoryResults(cmd.Context(), cfg, wsDir, query, repoFilter, diffJobs)
 	if err != nil {
 		return err
 	}

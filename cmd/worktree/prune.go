@@ -91,11 +91,11 @@ Examples:
 		combined := &wt.Result{}
 
 		if removesFinished {
-			entries, err := m.List(repos, pruneBranch)
+			entries, err := m.List(cmd.Context(), repos, pruneBranch)
 			if err != nil {
 				return err
 			}
-			candidates, skipped, err := m.Finished(entries, wt.FinishOptions{Merged: pruneMerged, PRMerged: prunePRMerged, Closed: pruneClosed})
+			candidates, skipped, err := m.Finished(cmd.Context(), entries, wt.FinishOptions{Merged: pruneMerged, PRMerged: prunePRMerged, Closed: pruneClosed})
 			if err != nil {
 				return err
 			}
@@ -132,7 +132,7 @@ Examples:
 				for _, c := range candidates {
 					finished = append(finished, c.Entry)
 				}
-				result, err := m.Remove(finished, wt.RemoveOptions{DryRun: pruneDryRun, DeleteBranch: pruneDeleteBranch})
+				result, err := m.Remove(cmd.Context(), finished, wt.RemoveOptions{DryRun: pruneDryRun, DeleteBranch: pruneDeleteBranch})
 				if err != nil {
 					return err
 				}
@@ -140,7 +140,7 @@ Examples:
 			}
 		}
 
-		result, err := m.Prune(repos, pruneDryRun)
+		result, err := m.Prune(cmd.Context(), repos, pruneDryRun)
 		if err != nil {
 			return err
 		}

@@ -72,12 +72,12 @@ Examples:
 			return err
 		}
 		cfg = cfg.WithTags(execTags)
-		cfg, wsDir, repoFilter, err := resolveTargets(cfg, execRepo, execWorktree)
+		cfg, wsDir, repoFilter, err := resolveTargets(cmd.Context(), cfg, execRepo, execWorktree)
 		if err != nil {
 			return err
 		}
 
-		result, err := runner.Run(cfg, wsDir, args, runner.Options{
+		result, err := runner.Run(cmd.Context(), cfg, wsDir, args, runner.Options{
 			RepoFilter: repoFilter,
 			Jobs:       execJobs,
 			Quiet:      execJSON,
@@ -106,15 +106,6 @@ Examples:
 func execResult(args []string, result *runner.Result) output.CommandResult {
 	repos := make([]output.RepoResult, 0, len(result.Runs))
 	for _, r := range result.Runs {
-		status := "ok"
-		switch {
-		case r.Missing:
-			status = "skipped"
-		case r.Cancelled:
-			status = "cancelled"
-		case r.Failed():
-			status = "failed"
-		}
 		// A repository that never ran has no exit status to report.
 		var metrics map[string]int
 		if !r.Missing && !r.Cancelled {
@@ -122,7 +113,7 @@ func execResult(args []string, result *runner.Result) output.CommandResult {
 		}
 		repos = append(repos, output.RepoResult{
 			Name:       r.Name,
-			Status:     status,
+			Status:     r.Status(),
 			Error:      r.Error,
 			Metrics:    metrics,
 			DurationMS: output.MillisOf(r.Duration),

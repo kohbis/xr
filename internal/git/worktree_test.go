@@ -72,10 +72,10 @@ func TestDeleteBranch(t *testing.T) {
 	head := strings.TrimSpace(runGit(t, dir, "rev-parse", "refs/heads/feat-merged"))
 
 	// feat-merged is not an ancestor of main, as after a squash merge.
-	if err := DeleteBranch(dir, "feat-merged", head); err != nil {
+	if err := DeleteBranch(t.Context(), dir, "feat-merged", head); err != nil {
 		t.Fatalf("DeleteBranch() = %v, want nil", err)
 	}
-	if ok, err := RefExists(dir, "refs/heads/feat-merged"); err != nil || ok {
+	if ok, err := RefExists(t.Context(), dir, "refs/heads/feat-merged"); err != nil || ok {
 		t.Errorf("branch still exists after DeleteBranch (exists=%v, err=%v)", ok, err)
 	}
 	if out := runGit(t, dir, "config", "--list"); strings.Contains(out, "branch.feat-merged.") {
@@ -90,10 +90,10 @@ func TestDeleteBranch_MovedIsKept(t *testing.T) {
 	commitOn(t, dir, "feat-merged", false, "later.txt")
 	runGit(t, dir, "checkout", "-q", "main")
 
-	if err := DeleteBranch(dir, "feat-merged", head); err == nil {
+	if err := DeleteBranch(t.Context(), dir, "feat-merged", head); err == nil {
 		t.Fatal("DeleteBranch() on a branch that moved = nil, want error")
 	}
-	if ok, err := RefExists(dir, "refs/heads/feat-merged"); err != nil || !ok {
+	if ok, err := RefExists(t.Context(), dir, "refs/heads/feat-merged"); err != nil || !ok {
 		t.Errorf("branch that moved was deleted (exists=%v, err=%v)", ok, err)
 	}
 }
@@ -105,7 +105,7 @@ func TestLocalBranches(t *testing.T) {
 	// A tag with a branch's name makes the short ref name ambiguous.
 	runGit(t, dir, "tag", "feat/x", "main")
 
-	got, err := LocalBranches(dir)
+	got, err := LocalBranches(t.Context(), dir)
 	if err != nil {
 		t.Fatalf("LocalBranches() error = %v", err)
 	}

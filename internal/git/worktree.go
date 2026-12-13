@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -22,8 +23,8 @@ type Worktree struct {
 
 // Worktrees lists the worktrees registered for the repository at repoPath,
 // including the main worktree.
-func Worktrees(repoPath string) ([]Worktree, error) {
-	out, err := RunOutput(repoPath, "worktree", "list", "--porcelain")
+func Worktrees(ctx context.Context, repoPath string) ([]Worktree, error) {
+	out, err := RunOutput(ctx, repoPath, "worktree", "list", "--porcelain")
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +46,7 @@ type WorktreeAddOptions struct {
 }
 
 // WorktreeAdd creates a worktree for branch at dir.
-func WorktreeAdd(repoPath, dir, branch string, opts WorktreeAddOptions) error {
+func WorktreeAdd(ctx context.Context, repoPath, dir, branch string, opts WorktreeAddOptions) error {
 	args := []string{"worktree", "add"}
 	if opts.CreateBranch {
 		args = append(args, "-b", branch)
@@ -61,17 +62,17 @@ func WorktreeAdd(repoPath, dir, branch string, opts WorktreeAddOptions) error {
 	} else {
 		args = append(args, dir, branch)
 	}
-	return RunQuiet(repoPath, args...)
+	return RunQuiet(ctx, repoPath, args...)
 }
 
 // WorktreeRemove removes the worktree at dir. force discards uncommitted changes.
-func WorktreeRemove(repoPath, dir string, force bool) error {
+func WorktreeRemove(ctx context.Context, repoPath, dir string, force bool) error {
 	args := []string{"worktree", "remove"}
 	if force {
 		args = append(args, "--force")
 	}
 	args = append(args, dir)
-	return RunQuiet(repoPath, args...)
+	return RunQuiet(ctx, repoPath, args...)
 }
 
 // DeleteBranch deletes the local branch of the repository at repoPath, with
@@ -79,15 +80,15 @@ func WorktreeRemove(repoPath, dir string, force bool) error {
 // A branch that moved holds commits the caller never looked at, so it is kept
 // and an error says so. It uses -D because a branch merged by squash or rebase
 // is not an ancestor of anything local, and -d would refuse it.
-func DeleteBranch(repoPath, branch, expectedHead string) error {
-	out, err := RunOutput(repoPath, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+func DeleteBranch(ctx context.Context, repoPath, branch, expectedHead string) error {
+	out, err := RunOutput(ctx, repoPath, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
 	if err != nil {
 		return fmt.Errorf("resolving branch %s: %w", branch, err)
 	}
 	if head := strings.TrimSpace(string(out)); head != expectedHead {
 		return fmt.Errorf("branch %s moved to %s since it was checked", branch, head)
 	}
-	return RunQuiet(repoPath, "branch", "-D", branch)
+	return RunQuiet(ctx, repoPath, "branch", "-D", branch)
 }
 
 // Branch is a local branch and the commit it points to.
@@ -97,10 +98,10 @@ type Branch struct {
 }
 
 // LocalBranches lists the local branches of the repository at repoPath.
-func LocalBranches(repoPath string) ([]Branch, error) {
+func LocalBranches(ctx context.Context, repoPath string) ([]Branch, error) {
 	// Full ref names, since refname:short turns ambiguous names into
 	// heads/<name>; NUL cannot appear in a ref name.
-	out, err := RunOutput(repoPath, "for-each-ref", "--format=%(objectname)%00%(refname)", "refs/heads")
+	out, err := RunOutput(ctx, repoPath, "for-each-ref", "--format=%(objectname)%00%(refname)", "refs/heads")
 	if err != nil {
 		return nil, fmt.Errorf("listing branches: %w", err)
 	}
@@ -118,12 +119,12 @@ func LocalBranches(repoPath string) ([]Branch, error) {
 // WorktreePrune drops administrative entries for worktrees whose directory is
 // gone, and returns git's verbose report of what was (or, with dryRun, would be)
 // removed. An empty report means there was nothing to prune.
-func WorktreePrune(repoPath string, dryRun bool) (string, error) {
+func WorktreePrune(ctx context.Context, repoPath string, dryRun bool) (string, error) {
 	args := []string{"worktree", "prune", "--verbose"}
 	if dryRun {
 		args = append(args, "--dry-run")
 	}
-	out, err := RunCombinedOutput(repoPath, args...)
+	out, err := RunCombinedOutput(ctx, repoPath, args...)
 	report := strings.TrimSpace(string(out))
 	if err != nil {
 		if report != "" {
@@ -135,8 +136,8 @@ func WorktreePrune(repoPath string, dryRun bool) (string, error) {
 }
 
 // RefExists reports whether ref resolves in the repository at repoPath.
-func RefExists(repoPath, ref string) (bool, error) {
-	err := Run(repoPath, "rev-parse", "--verify", "--quiet", ref)
+func RefExists(ctx context.Context, repoPath, ref string) (bool, error) {
+	err := RunOK(ctx, repoPath, []int{1}, "rev-parse", "--verify", "--quiet", ref)
 	if err == nil {
 		return true, nil
 	}

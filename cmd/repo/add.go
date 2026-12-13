@@ -2,6 +2,7 @@ package repo
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -123,7 +124,7 @@ If a repository with the same name or path already exists, an error is returned.
 		}
 		fmt.Printf("Added %q to %s.\n", name, cfgPath)
 
-		return setupRepo(cfg, repo)
+		return setupRepo(cmd.Context(), cfg, repo)
 	},
 }
 
@@ -144,7 +145,7 @@ func promptRepoTypeInteractive(reader *bufio.Reader) string {
 	}
 }
 
-func setupRepo(cfg *config.Config, repo config.Repository) error {
+func setupRepo(ctx context.Context, cfg *config.Config, repo config.Repository) error {
 	// Reload config to apply type inference and validation
 	reloadedCfg, err := reloadConfigFromMemory(cfg)
 	if err != nil {
@@ -160,7 +161,7 @@ func setupRepo(cfg *config.Config, repo config.Repository) error {
 		}
 	}
 
-	if err := newWorkspace(reloadedCfg).Add(resolved); err != nil {
+	if err := newWorkspace(reloadedCfg).Add(ctx, resolved); err != nil {
 		return fmt.Errorf("setting up repo: %w", err)
 	}
 

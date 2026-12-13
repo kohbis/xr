@@ -11,6 +11,7 @@
 package worktree
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/kohbis/xr/internal/git"
 	"github.com/kohbis/xr/internal/github"
 	"github.com/kohbis/xr/internal/pathsafe"
+	"github.com/kohbis/xr/internal/telemetry"
 )
 
 // Manager performs worktree operations across the repositories of a workspace.
@@ -35,7 +37,7 @@ type Manager struct {
 	// FindPullRequest looks up the pull request of a branch in the git
 	// repository at repoDir. Nil means github.LatestPullRequestFor; tests set it
 	// to avoid running gh.
-	FindPullRequest func(repoDir, branch string) (*github.PullRequest, error)
+	FindPullRequest func(ctx context.Context, repoDir, branch string) (*github.PullRequest, error)
 }
 
 func New(root string, cfg *config.Config) *Manager {
@@ -149,7 +151,7 @@ type Entry struct {
 // List returns the linked worktrees of the given repositories. The main
 // worktree of each repository is excluded — that is the checkout managed by
 // `xr repo sync`. When branchPattern is non-empty it filters branches by glob.
-func (m *Manager) List(repos []config.Repository, branchPattern string) ([]Entry, error) {
+func (m *Manager) List(ctx context.Context, repos []config.Repository, branchPattern string) ([]Entry, error) {
 	if err := validatePattern(branchPattern); err != nil {
 		return nil, err
 	}
@@ -160,7 +162,7 @@ func (m *Manager) List(repos []config.Repository, branchPattern string) ([]Entry
 		if err != nil {
 			continue
 		}
-		worktrees, err := git.Worktrees(dir)
+		worktrees, err := git.Worktrees(ctx, dir)
 		if err != nil {
 			return nil, fmt.Errorf("listing worktrees of %s: %w", repo.Name, err)
 		}
@@ -183,7 +185,7 @@ func (m *Manager) List(repos []config.Repository, branchPattern string) ([]Entry
 				Detached: wt.Detached,
 				Locked:   wt.Locked,
 				Prunable: wt.Prunable,
-				Status:   worktreeStatus(wt),
+				Status:   worktreeStatus(ctx, wt),
 			})
 		}
 	}
@@ -196,7 +198,7 @@ func (m *Manager) List(repos []config.Repository, branchPattern string) ([]Entry
 // repos.yaml, and the branch origin/HEAD points to are left out, so what
 // remains is safe to delete once judged finished. When branchPattern is
 // non-empty it filters branches by glob, as in List.
-func (m *Manager) Branches(repos []config.Repository, branchPattern string) ([]Entry, error) {
+func (m *Manager) Branches(ctx context.Context, repos []config.Repository, branchPattern string) ([]Entry, error) {
 	if err := validatePattern(branchPattern); err != nil {
 		return nil, err
 	}
@@ -207,11 +209,11 @@ func (m *Manager) Branches(repos []config.Repository, branchPattern string) ([]E
 		if err != nil {
 			continue
 		}
-		keep, err := keptBranches(dir, repo)
+		keep, err := keptBranches(ctx, dir, repo)
 		if err != nil {
 			return nil, fmt.Errorf("listing branches of %s: %w", repo.Name, err)
 		}
-		branches, err := git.LocalBranches(dir)
+		branches, err := git.LocalBranches(ctx, dir)
 		if err != nil {
 			return nil, fmt.Errorf("listing branches of %s: %w", repo.Name, err)
 		}
@@ -234,8 +236,8 @@ func (m *Manager) Branches(repos []config.Repository, branchPattern string) ([]E
 // keptBranches returns the branches of the repository at dir that Branches
 // never offers: those checked out in a worktree, the configured branch, and
 // the branch origin/HEAD points to.
-func keptBranches(dir string, repo config.Repository) (map[string]bool, error) {
-	worktrees, err := git.Worktrees(dir)
+func keptBranches(ctx context.Context, dir string, repo config.Repository) (map[string]bool, error) {
+	worktrees, err := git.Worktrees(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +250,7 @@ func keptBranches(dir string, repo config.Repository) (map[string]bool, error) {
 	if repo.Branch != "" {
 		keep[repo.Branch] = true
 	}
-	originHead, err := git.RemoteDefaultRef(dir, "")
+	originHead, err := git.RemoteDefaultRef(ctx, dir, "")
 	if err != nil {
 		return nil, fmt.Errorf("resolving origin/HEAD: %w", err)
 	}
@@ -258,11 +260,11 @@ func keptBranches(dir string, repo config.Repository) (map[string]bool, error) {
 	return keep, nil
 }
 
-func worktreeStatus(wt git.Worktree) string {
+func worktreeStatus(ctx context.Context, wt git.Worktree) string {
 	if wt.Prunable {
 		return "!"
 	}
-	snapshot, err := git.Inspect(wt.Path)
+	snapshot, err := git.Inspect(ctx, wt.Path)
 	if err != nil {
 		return "!"
 	}
@@ -273,7 +275,7 @@ func worktreeStatus(wt git.Worktree) string {
 // branch on GitHub. It fails as a whole only when gh cannot be used at all; a
 // repository whose lookup fails (origin not on GitHub, gh not logged in) gets
 // PRError on its entries instead. Detached worktrees are left alone.
-func (m *Manager) AttachPullRequests(entries []Entry) error {
+func (m *Manager) AttachPullRequests(ctx context.Context, entries []Entry) error {
 	find := m.FindPullRequest
 	if find == nil {
 		if err := github.Available(); err != nil {
@@ -293,7 +295,11 @@ func (m *Manager) AttachPullRequests(entries []Entry) error {
 			e.PRError = "repository not available in workspace"
 			continue
 		}
-		pr, err := find(dir, e.Branch)
+		var pr *github.PullRequest
+		err := inRepo(ctx, e.Repo, e.Branch, func(ctx context.Context) (err error) {
+			pr, err = find(ctx, dir, e.Branch)
+			return err
+		})
 		if err != nil {
 			e.PRError = err.Error()
 			continue
@@ -348,11 +354,40 @@ type Outcome struct {
 	Duration *time.Duration `json:"-"`
 }
 
-// timed runs work and records how long it took on the outcome it returns. A
-// skipped or preview outcome still took the time to decide.
-func timed(work func() Outcome) Outcome {
+// inRepo runs work in a `repo <name>` span, so the git and gh processes it
+// starts are attributed to that repository. It is for work that has no single
+// outcome per repository (checking each entry of a prune), where timed does
+// not fit, so a repository can have one such span per entry; branch, when set,
+// tells them apart.
+func inRepo(ctx context.Context, repo, branch string, work func(ctx context.Context) error) error {
+	ctx, span := telemetry.StartRepo(ctx, repo)
+	if branch != "" {
+		span.SetAttributes(telemetry.String("xr.worktree.branch", branch))
+	}
+	err := work(ctx)
+	status := "ok"
+	if err != nil {
+		status = "failed"
+	}
+	span.EndRepo(status, err)
+	return err
+}
+
+// timed runs work for one repository inside its span, and records how long it
+// took on the outcome it returns. A skipped or preview outcome still took the
+// time to decide.
+func timed(ctx context.Context, repo string, work func(ctx context.Context) Outcome) Outcome {
+	ctx, span := telemetry.StartRepo(ctx, repo)
 	start := time.Now()
-	o := work()
+	o := work(ctx)
+	if o.Branch != "" {
+		span.SetAttributes(telemetry.String("xr.worktree.branch", o.Branch))
+	}
+	var err error
+	if o.Status == StatusFailed {
+		err = errors.New(o.Detail)
+	}
+	span.EndRepo(o.Status, err)
 	d := time.Since(start)
 	o.Duration = &d
 	return o
@@ -476,19 +511,19 @@ type AddOptions struct {
 }
 
 // Add creates a worktree for branch in each of the given repositories.
-func (m *Manager) Add(branch string, repos []config.Repository, opts AddOptions) (*Result, error) {
+func (m *Manager) Add(ctx context.Context, branch string, repos []config.Repository, opts AddOptions) (*Result, error) {
 	if err := validateBranch(branch); err != nil {
 		return nil, err
 	}
 
 	result := &Result{}
 	for _, repo := range repos {
-		result.Outcomes = append(result.Outcomes, timed(func() Outcome { return m.addOne(branch, repo, opts) }))
+		result.Outcomes = append(result.Outcomes, timed(ctx, repo.Name, func(ctx context.Context) Outcome { return m.addOne(ctx, branch, repo, opts) }))
 	}
 	return result, nil
 }
 
-func (m *Manager) addOne(branch string, repo config.Repository, opts AddOptions) Outcome {
+func (m *Manager) addOne(ctx context.Context, branch string, repo config.Repository, opts AddOptions) Outcome {
 	outcome := Outcome{Repo: repo.Name, Branch: branch}
 
 	dir, err := m.RepoDir(repo)
@@ -512,7 +547,7 @@ func (m *Manager) addOne(branch string, repo config.Repository, opts AddOptions)
 		return outcome
 	}
 
-	addOpts, detail, err := m.resolveBranchSource(dir, repo, branch, opts)
+	addOpts, detail, err := m.resolveBranchSource(ctx, dir, repo, branch, opts)
 	if err != nil {
 		outcome.Status = StatusFailed
 		outcome.Detail = err.Error()
@@ -530,7 +565,7 @@ func (m *Manager) addOne(branch string, repo config.Repository, opts AddOptions)
 		outcome.Detail = fmt.Sprintf("creating parent directory: %v", err)
 		return outcome
 	}
-	if err := git.WorktreeAdd(dir, target, branch, addOpts); err != nil {
+	if err := git.WorktreeAdd(ctx, dir, target, branch, addOpts); err != nil {
 		outcome.Status = StatusFailed
 		outcome.Detail = err.Error()
 		removeEmptyDirs(m.WorktreesDir(), filepath.Dir(target))
@@ -544,8 +579,8 @@ func (m *Manager) addOne(branch string, repo config.Repository, opts AddOptions)
 
 // resolveBranchSource decides how the worktree's branch is obtained: checking
 // out an existing local branch, branching off origin, or creating a new branch.
-func (m *Manager) resolveBranchSource(dir string, repo config.Repository, branch string, opts AddOptions) (git.WorktreeAddOptions, string, error) {
-	localExists, err := git.RefExists(dir, "refs/heads/"+branch)
+func (m *Manager) resolveBranchSource(ctx context.Context, dir string, repo config.Repository, branch string, opts AddOptions) (git.WorktreeAddOptions, string, error) {
+	localExists, err := git.RefExists(ctx, dir, "refs/heads/"+branch)
 	if err != nil {
 		return git.WorktreeAddOptions{}, "", fmt.Errorf("checking local branch: %w", err)
 	}
@@ -554,7 +589,7 @@ func (m *Manager) resolveBranchSource(dir string, repo config.Repository, branch
 	}
 
 	remoteRef := "origin/" + branch
-	remoteExists, err := git.RefExists(dir, "refs/remotes/"+remoteRef)
+	remoteExists, err := git.RefExists(ctx, dir, "refs/remotes/"+remoteRef)
 	if err != nil {
 		return git.WorktreeAddOptions{}, "", fmt.Errorf("checking remote branch: %w", err)
 	}
@@ -569,12 +604,12 @@ func (m *Manager) resolveBranchSource(dir string, repo config.Repository, branch
 
 	base := opts.Base
 	if base == "" {
-		base, err = defaultBase(dir, repo)
+		base, err = defaultBase(ctx, dir, repo)
 		if err != nil {
 			return git.WorktreeAddOptions{}, "", err
 		}
 	}
-	baseExists, err := git.RefExists(dir, base)
+	baseExists, err := git.RefExists(ctx, dir, base)
 	if err != nil {
 		return git.WorktreeAddOptions{}, "", fmt.Errorf("checking base ref: %w", err)
 	}
@@ -599,17 +634,17 @@ type RemoveOptions struct {
 
 // Remove deletes the given worktrees. Unless opts.Force is set, git refuses to
 // remove a worktree with uncommitted changes.
-func (m *Manager) Remove(entries []Entry, opts RemoveOptions) (*Result, error) {
+func (m *Manager) Remove(ctx context.Context, entries []Entry, opts RemoveOptions) (*Result, error) {
 	dirByRepo := m.repoDirs(m.Config.Repositories)
 
 	result := &Result{}
 	for _, entry := range entries {
-		result.Outcomes = append(result.Outcomes, timed(func() Outcome { return m.removeOne(entry, dirByRepo, opts) }))
+		result.Outcomes = append(result.Outcomes, timed(ctx, entry.Repo, func(ctx context.Context) Outcome { return m.removeOne(ctx, entry, dirByRepo, opts) }))
 	}
 	return result, nil
 }
 
-func (m *Manager) removeOne(entry Entry, dirByRepo map[string]string, opts RemoveOptions) Outcome {
+func (m *Manager) removeOne(ctx context.Context, entry Entry, dirByRepo map[string]string, opts RemoveOptions) Outcome {
 	outcome := Outcome{Repo: entry.Repo, Branch: entry.Branch, Path: entry.Path}
 	deleteBranch := opts.DeleteBranch && entry.Branch != ""
 
@@ -628,7 +663,7 @@ func (m *Manager) removeOne(entry Entry, dirByRepo map[string]string, opts Remov
 		return outcome
 	}
 
-	if err := git.WorktreeRemove(dir, entry.Path, opts.Force); err != nil {
+	if err := git.WorktreeRemove(ctx, dir, entry.Path, opts.Force); err != nil {
 		outcome.Status = StatusFailed
 		outcome.Detail = err.Error()
 		return outcome
@@ -636,7 +671,7 @@ func (m *Manager) removeOne(entry Entry, dirByRepo map[string]string, opts Remov
 	removeEmptyDirs(m.WorktreesDir(), filepath.Dir(entry.Path))
 
 	if deleteBranch {
-		if err := git.DeleteBranch(dir, entry.Branch, entry.Head); err != nil {
+		if err := git.DeleteBranch(ctx, dir, entry.Branch, entry.Head); err != nil {
 			outcome.Status = StatusFailed
 			outcome.Detail = fmt.Sprintf("worktree removed, but branch %s was not deleted: %v", entry.Branch, err)
 			return outcome
@@ -651,12 +686,12 @@ func (m *Manager) removeOne(entry Entry, dirByRepo map[string]string, opts Remov
 // DeleteBranches deletes the local branches of the given entries, each only
 // while its tip is still the Head that Branches reported: a branch that moved
 // holds commits nobody judged, so it is kept and reported failed.
-func (m *Manager) DeleteBranches(entries []Entry, dryRun bool) *Result {
+func (m *Manager) DeleteBranches(ctx context.Context, entries []Entry, dryRun bool) *Result {
 	dirByRepo := m.repoDirs(m.Config.Repositories)
 
 	result := &Result{}
 	for _, entry := range entries {
-		result.Outcomes = append(result.Outcomes, timed(func() Outcome {
+		result.Outcomes = append(result.Outcomes, timed(ctx, entry.Repo, func(ctx context.Context) Outcome {
 			outcome := Outcome{Repo: entry.Repo, Branch: entry.Branch}
 			dir, ok := dirByRepo[entry.Repo]
 			switch {
@@ -667,7 +702,7 @@ func (m *Manager) DeleteBranches(entries []Entry, dryRun bool) *Result {
 				outcome.Status = StatusPreview
 				outcome.Detail = "would delete branch " + entry.Branch
 			default:
-				if err := git.DeleteBranch(dir, entry.Branch, entry.Head); err != nil {
+				if err := git.DeleteBranch(ctx, dir, entry.Branch, entry.Head); err != nil {
 					outcome.Status = StatusFailed
 					outcome.Detail = err.Error()
 				} else {
@@ -682,15 +717,15 @@ func (m *Manager) DeleteBranches(entries []Entry, dryRun bool) *Result {
 
 // Prune drops administrative entries for worktrees whose directory has been
 // deleted outside of git.
-func (m *Manager) Prune(repos []config.Repository, dryRun bool) (*Result, error) {
+func (m *Manager) Prune(ctx context.Context, repos []config.Repository, dryRun bool) (*Result, error) {
 	result := &Result{}
 	for _, repo := range repos {
-		result.Outcomes = append(result.Outcomes, timed(func() Outcome { return m.pruneOne(repo, dryRun) }))
+		result.Outcomes = append(result.Outcomes, timed(ctx, repo.Name, func(ctx context.Context) Outcome { return m.pruneOne(ctx, repo, dryRun) }))
 	}
 	return result, nil
 }
 
-func (m *Manager) pruneOne(repo config.Repository, dryRun bool) Outcome {
+func (m *Manager) pruneOne(ctx context.Context, repo config.Repository, dryRun bool) Outcome {
 	outcome := Outcome{Repo: repo.Name}
 
 	dir, err := m.RepoDir(repo)
@@ -700,7 +735,7 @@ func (m *Manager) pruneOne(repo config.Repository, dryRun bool) Outcome {
 		return outcome
 	}
 
-	report, err := git.WorktreePrune(dir, dryRun)
+	report, err := git.WorktreePrune(ctx, dir, dryRun)
 	if err != nil {
 		outcome.Status = StatusFailed
 		outcome.Detail = err.Error()
@@ -746,7 +781,7 @@ type Finished struct {
 // A repository that cannot be judged (no origin default branch, a failed
 // lookup, a pull request head that cannot be fetched) is reported in skipped
 // rather than failing the whole run, and its entries are kept.
-func (m *Manager) Finished(entries []Entry, opts FinishOptions) ([]Finished, []Outcome, error) {
+func (m *Manager) Finished(ctx context.Context, entries []Entry, opts FinishOptions) ([]Finished, []Outcome, error) {
 	var (
 		merged, prMerged, closed []Entry
 		skipped                  []Outcome
@@ -759,7 +794,7 @@ func (m *Manager) Finished(entries []Entry, opts FinishOptions) ([]Finished, []O
 		states = append(states, github.StateClosed)
 	}
 	if len(states) > 0 {
-		finished, s, err := m.pullRequestFinished(entries, states)
+		finished, s, err := m.pullRequestFinished(ctx, entries, states)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -773,7 +808,7 @@ func (m *Manager) Finished(entries []Entry, opts FinishOptions) ([]Finished, []O
 		skipped = s
 	}
 	if opts.Merged {
-		mg, s, err := m.mergedEntries(entries)
+		mg, s, err := m.mergedEntries(ctx, entries)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -816,7 +851,7 @@ func (m *Manager) reposOf(entries []Entry) []config.Repository {
 // origin/HEAD), whether by a merge commit or a squash or rebase merge. A branch
 // with commits that did not land, or with no commits of its own, is left out.
 // It reflects the last fetch, so run `xr repo sync --update --prune` first.
-func (m *Manager) mergedEntries(entries []Entry) (merged []Entry, skipped []Outcome, err error) {
+func (m *Manager) mergedEntries(ctx context.Context, entries []Entry) (merged []Entry, skipped []Outcome, err error) {
 	repos := m.reposOf(entries)
 	dirByRepo := m.repoDirs(repos)
 	targets := map[string]string{}
@@ -826,7 +861,11 @@ func (m *Manager) mergedEntries(entries []Entry) (merged []Entry, skipped []Outc
 		if !ok {
 			continue
 		}
-		target, err := git.RemoteDefaultRef(dir, repo.Branch)
+		var target string
+		err := inRepo(ctx, repo.Name, "", func(ctx context.Context) (err error) {
+			target, err = git.RemoteDefaultRef(ctx, dir, repo.Branch)
+			return err
+		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("resolving default branch of %s: %w", repo.Name, err)
 		}
@@ -849,7 +888,11 @@ func (m *Manager) mergedEntries(entries []Entry) (merged []Entry, skipped []Outc
 		if !ok || strings.TrimPrefix(target, "refs/remotes/origin/") == entry.Branch {
 			continue
 		}
-		isMerged, err := git.BranchMerged(dirByRepo[entry.Repo], entry.Branch, target)
+		var isMerged bool
+		err := inRepo(ctx, entry.Repo, entry.Branch, func(ctx context.Context) (err error) {
+			isMerged, err = git.BranchMerged(ctx, dirByRepo[entry.Repo], entry.Branch, target)
+			return err
+		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("checking whether %s/%s is merged: %w", entry.Repo, entry.Branch, err)
 		}
@@ -870,11 +913,11 @@ func (m *Manager) mergedEntries(entries []Entry) (merged []Entry, skipped []Outc
 //
 // It fails as a whole only when gh cannot be used. A failed lookup or fetch
 // keeps the entry and is reported in skipped, once per repository and message.
-func (m *Manager) pullRequestFinished(entries []Entry, states []string) (finished []Entry, skipped []Outcome, err error) {
+func (m *Manager) pullRequestFinished(ctx context.Context, entries []Entry, states []string) (finished []Entry, skipped []Outcome, err error) {
 	// AttachPullRequests fills in the slice it is given; the caller's entries
 	// stay as they were.
 	entries = slices.Clone(entries)
-	if err := m.AttachPullRequests(entries); err != nil {
+	if err := m.AttachPullRequests(ctx, entries); err != nil {
 		return nil, nil, err
 	}
 
@@ -896,7 +939,11 @@ func (m *Manager) pullRequestFinished(entries []Entry, states []string) (finishe
 		if e.PR == nil || !slices.Contains(states, e.PR.State) {
 			continue
 		}
-		contained, err := git.ContainedInPullHead(dirByRepo[e.Repo], e.Head, e.PR.Number, e.PR.Head)
+		var contained bool
+		err := inRepo(ctx, e.Repo, e.Branch, func(ctx context.Context) (err error) {
+			contained, err = git.ContainedInPullHead(ctx, dirByRepo[e.Repo], e.Head, e.PR.Number, e.PR.Head)
+			return err
+		})
 		if err != nil {
 			skip(e.Repo, fmt.Sprintf("pull request #%d head not available: %v", e.PR.Number, err))
 			continue
@@ -913,10 +960,10 @@ func (m *Manager) pullRequestFinished(entries []Entry, states []string) (finishe
 // local copy can be stale or missing, else that local branch; without a
 // configured branch, the branch origin/HEAD points to, else HEAD. These are
 // the same refs `xr worktree prune --merged` compares against.
-func defaultBase(dir string, repo config.Repository) (string, error) {
+func defaultBase(ctx context.Context, dir string, repo config.Repository) (string, error) {
 	if repo.Branch != "" {
 		remote := "origin/" + repo.Branch
-		ok, err := git.RefExists(dir, "refs/remotes/"+remote)
+		ok, err := git.RefExists(ctx, dir, "refs/remotes/"+remote)
 		if err != nil {
 			return "", fmt.Errorf("checking %s: %w", remote, err)
 		}
@@ -925,7 +972,7 @@ func defaultBase(dir string, repo config.Repository) (string, error) {
 		}
 		return repo.Branch, nil
 	}
-	ref, err := git.RemoteDefaultRef(dir, "")
+	ref, err := git.RemoteDefaultRef(ctx, dir, "")
 	if err != nil {
 		return "", fmt.Errorf("resolving origin/HEAD: %w", err)
 	}

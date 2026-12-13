@@ -84,6 +84,10 @@ A task is a branch name shared by the repositories it touches; xr stores nothing
 
 **`xr repo gitignore`** does not write `.gitignore` unless `--yes` is passed or the prompt is answered.
 
+## Tracing
+
+When `OTEL_EXPORTER_OTLP_ENDPOINT` is set, xr exports its own spans (command, then repository, then each `git` / `gh` / `rg` / `diff` / `exec` process; a process that belongs to no repository sits under the command). xr reads the `OTEL_*` variables, or, if any `XR_OTEL_*` variable is set, only the `XR_OTEL_*` ones. Claude Code does not pass `OTEL_*` to its Bash commands, so there set `XR_OTEL_EXPORTER_OTLP_ENDPOINT` in the `env` of `settings.json`; with its tracing on, xr's spans then nest under the tool span through `TRACEPARENT`. Process spans are named by program (plus the subcommand for `git` and `gh`), never by arguments. A failed export prints one `xr: exporting traces:` line to stderr and changes neither the exit status nor `--json` output.
+
 ## Structured output
 
 | Command | `--json` | `--report` |
