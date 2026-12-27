@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kohbis/xr/internal/config"
+	"github.com/kohbis/xr/internal/git"
 )
 
 func TestParseRipgrepOutput_StandardOutput(t *testing.T) {
@@ -466,6 +467,7 @@ func buildParityFixture(t *testing.T) string {
 	write("top.go", "needle here\n")
 	write("sub/nested.go", "needle here\n")
 	write("notes.txt", "needle here\n")
+	write("near.md", "word 1\nword 2\ngap\nword 3\nend\n")
 	write(".github/ci.yml", "needle here\n")     // tracked dotfile: searched
 	write("build/generated.go", "needle here\n") // ignored: never searched
 	write("bin.dat", "needle\x00here\n")         // binary: never searched
@@ -565,6 +567,15 @@ func TestSearchRepo_EnginesAgree(t *testing.T) {
 			want: "notes.txt:1:false:needle here",
 		},
 		{
+			name: "matches inside the context of another are still matches",
+			opts: Options{Pattern: "word", Context: 1},
+			want: "near.md:1:false:word 1\n" +
+				"near.md:2:false:word 2\n" +
+				"near.md:3:true:gap\n" +
+				"near.md:4:false:word 3\n" +
+				"near.md:5:true:end",
+		},
+		{
 			name: "regex",
 			opts: Options{Pattern: `need\w+`, UseRegex: true, Globs: []string{"top.go"}},
 			want: "top.go:1:false:needle here",
@@ -582,7 +593,71 @@ func TestSearchRepo_EnginesAgree(t *testing.T) {
 			if ripgrep != builtin {
 				t.Errorf("engines disagree:\nripgrep:\n%s\nbuiltin:\n%s", ripgrep, builtin)
 			}
+
+			// The fixture is committed, so its commit holds the same files.
+			opts := tc.opts
+			opts.Rev = "HEAD"
+			if rev := summarize(searchWithEngine(t, true, dir, opts)); rev != builtin {
+				t.Errorf("--rev HEAD disagrees:\n%s\nworking tree:\n%s", rev, builtin)
+			}
 		})
+	}
+}
+
+func TestSearchRepo_Rev(t *testing.T) {
+	dir := buildParityFixture(t)
+	run := func(args ...string) {
+		t.Helper()
+		args = append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}, args...)
+		if out, err := git.RunCombinedOutput(t.Context(), dir, args...); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("empty.go", "")
+	write("no newline é.go", "first\nneedle old\nlast")
+	if err := os.Symlink("needle-target", filepath.Join(dir, "link.go")); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "-A")
+	run("commit", "-m", "old")
+	run("tag", "-a", "-m", "v1", "v1")
+	run("rm", "-q", "no newline é.go")
+	run("commit", "-m", "new")
+	write("top.go", "needle uncommitted\n")
+	write("untracked.go", "needle untracked\n")
+
+	search := func(dir string, opts Options) string {
+		t.Helper()
+		return summarize(searchWithEngine(t, false, dir, opts))
+	}
+	got := search(dir, Options{Pattern: "needle", Rev: "v1", Globs: []string{"*.go"}, Context: 1})
+	want := "no newline é.go:1:true:first\n" +
+		"no newline é.go:2:false:needle old\n" +
+		"no newline é.go:3:true:last\n" +
+		"sub/nested.go:1:false:needle here\n" +
+		"top.go:1:false:needle here"
+	if got != want {
+		t.Errorf("v1 =\n%s\nwant:\n%s", got, want)
+	}
+
+	// A repository entry can point below the root of its git repository.
+	if got, want := search(filepath.Join(dir, "sub"), Options{Pattern: "needle", Rev: "v1"}), "nested.go:1:false:needle here"; got != want {
+		t.Errorf("subdirectory = %q, want %q", got, want)
+	}
+
+	for _, rev := range []string{"no-such-rev", "--all", "HEAD:top.go"} {
+		if matches, err := searchRepo(t.Context(), "repo", dir, Options{Pattern: "needle", Rev: rev}); err == nil {
+			t.Errorf("rev %q = %v, want an error", rev, matches)
+		}
+	}
+	if _, err := searchRepo(t.Context(), "repo", t.TempDir(), Options{Pattern: "needle", Rev: "HEAD"}); err == nil {
+		t.Error("outside a git repository: want an error")
 	}
 }
 
@@ -614,7 +689,7 @@ func TestSearchRepo_EnginesAgreeOnPathsThatAreNotFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantFiles := []string{".github/ci.yml", ".gitignore", ".gitmodules", "bin.dat", "filelink.go", "sub/nested.go", "top.go"}
+	wantFiles := []string{".github/ci.yml", ".gitignore", ".gitmodules", "bin.dat", "filelink.go", "near.md", "sub/nested.go", "top.go"}
 	if !slices.Equal(files, wantFiles) {
 		t.Errorf("listFiles() = %q, want %q", files, wantFiles)
 	}

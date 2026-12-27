@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kohbis/xr/internal/config"
+	"github.com/kohbis/xr/internal/git"
 	"github.com/kohbis/xr/internal/parallel"
 	"github.com/kohbis/xr/internal/telemetry"
 )
@@ -26,6 +27,10 @@ type Options struct {
 	Context    int
 	IgnoreCase bool
 	UseRegex   bool
+
+	// Rev names the commit whose files are searched. Empty searches the
+	// working tree.
+	Rev string
 
 	// Jobs is the number of repositories searched concurrently. Values below 2
 	// search them one at a time.
@@ -125,6 +130,11 @@ var searchRepoFunc = searchRepo
 // engines are given the same file list, so the results do not depend on
 // ripgrep being installed.
 func searchRepo(ctx context.Context, repoName, repoPath string, opts Options) ([]Match, error) {
+	if opts.Rev != "" {
+		matches, err := searchRev(ctx, repoName, repoPath, opts)
+		sortMatches(matches)
+		return matches, err
+	}
 	files, err := listFiles(ctx, repoPath, opts.Globs)
 	if err != nil {
 		return nil, err
@@ -145,12 +155,48 @@ func searchRepo(ctx context.Context, repoName, repoPath string, opts Options) ([
 	// ripgrep searches the batch in parallel and reports files in whatever
 	// order the workers finish, so order the results here. Both engines then
 	// produce the same sequence, and repeated runs produce it identically.
+	sortMatches(matches)
+	return matches, nil
+}
+
+func sortMatches(matches []Match) {
 	slices.SortStableFunc(matches, func(a, b Match) int {
 		if a.File != b.File {
 			return cmp.Compare(a.File, b.File)
 		}
 		return cmp.Compare(a.Line, b.Line)
 	})
+}
+
+// searchRev searches the files of the commit opts.Rev names. It always uses the
+// builtin engine: ripgrep cannot read git objects, and git grep has its own
+// regular expression syntax.
+func searchRev(ctx context.Context, repoName, repoPath string, opts Options) ([]Match, error) {
+	pattern, err := compilePattern(opts)
+	if err != nil {
+		return nil, err
+	}
+	blobs, err := git.ListBlobs(ctx, repoPath, opts.Rev)
+	if err != nil {
+		return nil, err
+	}
+	kept := blobs[:0]
+	for _, b := range blobs {
+		ok, err := matchGlobs(opts.Globs, b.Path)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			kept = append(kept, b)
+		}
+	}
+	var matches []Match
+	err = git.ReadBlobs(ctx, repoPath, kept, func(b git.Blob, content []byte) {
+		matches = append(matches, searchContent(repoName, b.Path, content, pattern, opts.Context)...)
+	})
+	if err != nil {
+		return nil, err
+	}
 	return matches, nil
 }
 
@@ -279,7 +325,8 @@ func parseRipgrepLine(repoName, line string) (Match, bool) {
 	}, true
 }
 
-func searchBuiltin(repoName, repoPath string, files []string, opts Options) ([]Match, error) {
+// compilePattern is opts.Pattern as the builtin engine matches it.
+func compilePattern(opts Options) (*regexp.Regexp, error) {
 	patternStr := opts.Pattern
 	if !opts.UseRegex {
 		patternStr = regexp.QuoteMeta(patternStr)
@@ -291,6 +338,14 @@ func searchBuiltin(repoName, repoPath string, files []string, opts Options) ([]M
 	pattern, err := regexp.Compile(flags + patternStr)
 	if err != nil {
 		return nil, fmt.Errorf("invalid pattern: %w", err)
+	}
+	return pattern, nil
+}
+
+func searchBuiltin(repoName, repoPath string, files []string, opts Options) ([]Match, error) {
+	pattern, err := compilePattern(opts)
+	if err != nil {
+		return nil, err
 	}
 
 	var matches []Match
@@ -304,21 +359,25 @@ func searchBuiltin(repoName, repoPath string, files []string, opts Options) ([]M
 	return matches, nil
 }
 
-// searchFile returns the matches in one file, along with the requested
-// context lines. Binary files are skipped, matching what ripgrep reports for
-// them.
 func searchFile(repoName, rel, filePath string, pattern *regexp.Regexp, contextLines int) ([]Match, error) {
 	content, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, err
 	}
+	return searchContent(repoName, rel, content, pattern, contextLines), nil
+}
+
+// searchContent returns the matches in the content of one file, along with the
+// requested context lines. Binary files are skipped, matching what ripgrep
+// reports for them.
+func searchContent(repoName, rel string, content []byte, pattern *regexp.Regexp, contextLines int) []Match {
 	if isBinary(content) {
-		return nil, nil
+		return nil
 	}
 
 	lines := strings.Split(strings.TrimSuffix(string(content), "\n"), "\n")
 	if len(lines) == 1 && lines[0] == "" {
-		return nil, nil
+		return nil
 	}
 
 	var matches []Match
@@ -334,16 +393,17 @@ func searchFile(repoName, rel, filePath string, pattern *regexp.Regexp, contextL
 				continue
 			}
 			matches = append(matches, Match{
-				Repo:      repoName,
-				File:      rel,
-				Line:      j + 1,
-				Content:   lines[j],
-				IsContext: j != i,
+				Repo:    repoName,
+				File:    rel,
+				Line:    j + 1,
+				Content: lines[j],
+				// Another match can fall inside the context of this one.
+				IsContext: !pattern.MatchString(lines[j]),
 			})
 			emittedLines[j] = true
 		}
 	}
-	return matches, nil
+	return matches
 }
 
 // searchStatus is the repository's status in --json output.

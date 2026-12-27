@@ -67,6 +67,7 @@ Flags, examples, and per-command behavior are on `xr --help` and `xr <cmd> --hel
 | Match branches | `xr repo sync` |
 | Run a command in every repo | `xr exec -- go test ./...` |
 | Search | `xr search PATTERN` |
+| Search every default branch without checking it out | `xr search --rev origin/HEAD PATTERN` |
 | Compare a file | `xr diff file PATH` |
 | Worktree in selected repos | `xr worktree add BRANCH -r NAME` |
 | Everything a task changed | `xr diff --worktree 'BRANCH*' --from-base` |
