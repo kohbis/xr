@@ -30,8 +30,8 @@ The branch is resolved per repository:
 With --create the branch is created from --base. Without it, the branch
 configured for the repository in repos.yaml is used as origin has it
 (origin/<branch>), falling back to the local branch; with no branch configured,
-the branch origin/HEAD points to, then HEAD. Run 'xr repo sync' first so origin
-is current. The new branch has no upstream until it is pushed.
+the branch origin/HEAD points to, then HEAD. Run 'xr repo sync --update' first so
+origin is current. The new branch has no upstream until it is pushed.
 
 Repositories are selected with --repo and --tag, which may be repeated; given
 together, a repository must match both. Without either you are prompted to pick
