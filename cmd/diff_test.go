@@ -55,3 +55,26 @@ func TestFileRepoResults(t *testing.T) {
 		t.Errorf("good = %+v, want ok with a duration and no error", got[0])
 	}
 }
+
+func TestGitDiffResult(t *testing.T) {
+	got := gitDiffResult([]diff.GitDiffResult{
+		{Repo: "api", Output: "+x\n", Changed: true, Duration: time.Millisecond},
+		{Repo: "web", Stderr: "warning: x\n", Duration: time.Millisecond},
+		{Repo: "lib", Stderr: "fatal: boom\n", Error: "git diff: exit status 128", Duration: time.Millisecond},
+	})
+	for i, want := range []string{"changed", "unchanged", output.StatusFailed} {
+		r := got.Repos[i]
+		if r.Status != want {
+			t.Errorf("%s: status = %q, want %q", r.Name, r.Status, want)
+		}
+		if r.DurationMS == nil {
+			t.Errorf("%s: duration_ms absent although it was scanned", r.Name)
+		}
+	}
+	if got.Repos[2].Error == "" {
+		t.Error("lib: error missing from its repos entry")
+	}
+	if s := got.Summary; s["repos"] != 3 || s["changed"] != 1 || s["failed"] != 1 {
+		t.Errorf("summary = %v, want repos 3, changed 1, failed 1", s)
+	}
+}

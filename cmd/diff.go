@@ -49,6 +49,9 @@ the branch in repos.yaml, else that local branch; with no branch configured, the
 branch origin/HEAD points to. Run 'xr repo sync --update' first so origin is
 current. Untracked files are not shown.
 
+With --json each repository is changed, unchanged or failed, and data.diffs holds
+what git printed for it: the diff in output, any warning in stderr.
+
 Examples:
   xr diff
   xr diff -- --stat
@@ -57,6 +60,7 @@ Examples:
   xr diff -t backend
   xr diff --worktree 'feat-x*' -- --stat
   xr diff --worktree 'feat-x*' --from-base
+  xr diff --worktree 'feat-x*' --from-base --json
   xr diff file go.mod
   xr diff pattern "version" -r project-a
   xr diff history "fix:" --json`,
@@ -153,23 +157,58 @@ func writeDiffResult(result output.CommandResult) error {
 }
 
 func runDiffGit(cmd *cobra.Command, args []string) error {
-	if diffJSON || diffReport != "" {
-		return fmt.Errorf("--json/--report is not supported for git diff mode")
-	}
 	cfg, wsDir, repoFilter, err := loadDiffWorkspace(cmd.Context())
 	if err != nil {
 		return err
 	}
+	if diffJSON || diffReport != "" {
+		// --exit-code tells changed from unchanged even when arguments such as
+		// --no-patch leave the output empty. --no-color overrides color.ui, and
+		// comes first so that an explicit --color still wins.
+		args = append([]string{"--no-color", "--exit-code"}, args...)
+	}
+	results := diff.GitDiff(cmd.Context(), cfg, wsDir, repoFilter, args, diffFromBase, diffJobs)
+	if diffJSON || diffReport != "" {
+		result := gitDiffResult(results)
+		if err := writeDiffResult(result); err != nil {
+			return err
+		}
+		return exitcode.FailedIf(cmd, result.Summary["failed"])
+	}
 	failed := 0
-	for _, r := range diff.GitDiff(cmd.Context(), cfg, wsDir, repoFilter, args, diffFromBase, diffJobs) {
+	for _, r := range results {
 		output.PrintRepoHeader(r.Repo)
-		fmt.Print(r.Output)
+		fmt.Print(r.Stderr + r.Output)
 		if r.Error != "" {
 			failed++
 			output.PrintWarning(fmt.Sprintf("%s: %s", r.Repo, r.Error))
 		}
 	}
 	return exitcode.FailedIf(cmd, failed)
+}
+
+// gitDiffResult is the --json and --report output of git diff mode.
+func gitDiffResult(results []diff.GitDiffResult) output.CommandResult {
+	repos := make([]output.RepoResult, 0, len(results))
+	changed, failed := 0, 0
+	for _, r := range results {
+		status := "unchanged"
+		switch {
+		case r.Error != "":
+			status = output.StatusFailed
+			failed++
+		case r.Changed:
+			status = "changed"
+			changed++
+		}
+		repos = append(repos, output.RepoResult{Name: r.Repo, Status: status, Error: r.Error, DurationMS: output.Millis(r.Duration)})
+	}
+	return output.CommandResult{
+		Command: "diff",
+		Summary: map[string]int{"repos": len(results), "changed": changed, "failed": failed},
+		Repos:   repos,
+		Data:    map[string]any{"diffs": results},
+	}
 }
 
 // fileRepoResults is the repos list of diff file: every scanned repository.
@@ -334,6 +373,7 @@ func init() {
 	rootCmd.AddCommand(diffCmd)
 
 	registerDiffRepoFlag(diffCmd)
+	registerDiffOutputFlags(diffCmd)
 	diffCmd.Flags().BoolVar(&diffFromBase, "from-base", false, "show everything since the branch left its base, commits included")
 
 	registerDiffRepoFlag(diffFileCmd)

@@ -2,6 +2,7 @@ package diff
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -61,8 +62,15 @@ type HistoryResult struct {
 type GitDiffResult struct {
 	Repo   string `json:"repo"`
 	Output string `json:"output"`
-	// Error is set when git diff failed; Output then holds what git printed.
+	// Stderr is what git printed on stderr: warnings, or why it failed.
+	Stderr string `json:"stderr,omitempty"`
+	// Error is set when git diff failed.
 	Error string `json:"error,omitempty"`
+	// Changed reports that git found differences: it printed some, or exited 1
+	// as --quiet and --exit-code ask it to.
+	Changed bool `json:"-"`
+	// Duration is the wall time spent on the repository.
+	Duration time.Duration `json:"-"`
 }
 
 // RepoTiming is what one repository contributed to a scan whose result does
@@ -258,8 +266,10 @@ func SearchHistoryResults(ctx context.Context, cfg *config.Config, wsDir, query 
 func GitDiff(ctx context.Context, cfg *config.Config, wsDir string, repoFilter []string, gitArgs []string, fromBase bool, jobs int) []GitDiffResult {
 	targets := repoTargets(cfg, wsDir, repoFilter)
 
-	return scanRepos(targets, jobs, func(t repoTarget) GitDiffResult {
-		result := GitDiffResult{Repo: t.name}
+	return scanRepos(targets, jobs, func(t repoTarget) (result GitDiffResult) {
+		start := time.Now()
+		defer func() { result.Duration = time.Since(start) }()
+		result.Repo = t.name
 		rctx, span := telemetry.StartRepo(ctx, t.name)
 		gitCmd := []string{"-c", "core.pager=cat", "diff"}
 		if fromBase {
@@ -275,11 +285,15 @@ func GitDiff(ctx context.Context, cfg *config.Config, wsDir string, repoFilter [
 			gitCmd = append(gitCmd, "--merge-base", base)
 		}
 		gitCmd = append(gitCmd, gitArgs...)
-		out, err := git.RunCombinedOutputOK(rctx, t.path, []int{1}, gitCmd...)
-		result.Output = string(out)
+		var stdout, stderr bytes.Buffer
+		err := git.RunWithIOOK(rctx, t.path, []int{1}, &stdout, &stderr, gitCmd...)
+		result.Output, result.Stderr = stdout.String(), stderr.String()
+		result.Changed = stdout.Len() > 0
 		if err != nil {
 			var exitErr *exec.ExitError
-			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+				result.Changed = true
+			} else {
 				result.Error = fmt.Sprintf("git diff: %v", err)
 			}
 		}

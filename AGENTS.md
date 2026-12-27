@@ -150,7 +150,7 @@ A command that prints per-repository results must exit non-zero when any reposit
 
 Prefer a consistent automation story across commands:
 - `--json` for structured stdout output
-- `--report <path>` for structured file output when the command produces aggregate results (for example, selected `xr diff` modes)
+- `--report <path>` for structured file output when the command produces aggregate results (for example, the `xr diff` modes)
 - include per-repository status and summary counts when applicable
 
 Which commands accept `--json` or `--report` is on each command's `--help`. `xr repo sync --json` sets `SyncOptions.Quiet` and reads per-repository outcomes from `SyncResult.Repos`, which `output.SyncPrinter` records as it prints; it also disables prompts.
