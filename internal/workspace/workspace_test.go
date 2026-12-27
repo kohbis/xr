@@ -974,6 +974,8 @@ func captureStdout(t *testing.T, fn func()) string {
 // belongs to. Buffering per repository once moved it onto stdout, which broke
 // `2>/dev/null` for callers.
 func TestSyncClone_CloneProgressGoesToStderr(t *testing.T) {
+	// The progress is recognized by its English text; git translates it.
+	t.Setenv("LC_ALL", "C")
 	source := seedGitRepo(t, filepath.Join(t.TempDir(), "origin"))
 
 	for _, jobs := range []int{1, 4} {
