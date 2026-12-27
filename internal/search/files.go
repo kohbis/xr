@@ -24,8 +24,11 @@ const binarySniffLen = 8000
 // The file set comes from git (tracked files plus untracked files that are not
 // ignored), so ignored build output and dependency trees never take part in a
 // search. Outside a git repository it falls back to walking the directory,
-// skipping .git. Both search engines are handed this same list, which is what
-// keeps results identical whether or not ripgrep is installed.
+// skipping .git. Paths git lists that are not files on disk are left out: a
+// submodule or a link to a directory, which ripgrep would descend into and the
+// builtin engine would not, and a deleted file, which ripgrep fails on. Both
+// search engines are handed this same list, which is what keeps results
+// identical whether or not ripgrep is installed.
 func listFiles(ctx context.Context, repoPath string, globs []string) ([]string, error) {
 	files, err := git.ListFiles(ctx, repoPath)
 	if err != nil {
@@ -41,12 +44,18 @@ func listFiles(ctx context.Context, repoPath string, globs []string) ([]string, 
 		if err != nil {
 			return nil, err
 		}
-		if ok {
+		if ok && isFile(filepath.Join(repoPath, filepath.FromSlash(rel))) {
 			kept = append(kept, rel)
 		}
 	}
 	slices.Sort(kept)
 	return kept, nil
+}
+
+// isFile reports whether p is a regular file or a link to one.
+func isFile(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // walkFiles lists the regular files under root, relative and slash-separated,
