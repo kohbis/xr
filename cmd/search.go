@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/kohbis/xr/internal/config"
@@ -25,6 +27,7 @@ var (
 	searchJSON       bool
 	searchJobs       int
 	searchWorktree   string
+	searchRev        string
 )
 
 var searchCmd = &cobra.Command{
@@ -50,6 +53,14 @@ path from the repository root; * does not match a /. An exclusion that matches a
 directory leaves out everything in it; vendor/ does so at any depth, /vendor only
 at the root.
 
+--rev searches the files of a commit, a branch or a tag instead of the ones on
+disk, without checking it out. origin/HEAD is the default branch of each
+repository, whatever it is called. origin is as of the last fetch: run
+'xr exec -- git fetch origin' first for its current state. Symbolic links and
+submodules are not searched, and a repository that does not have the revision is
+reported as failed. The built-in engine always does this search, even with
+ripgrep installed.
+
 -l prints the files with matches instead of the matching lines. With --json they
 are in data.files, with the number of matching lines of each, instead of
 data.matches, and summary counts files instead of lines.
@@ -63,11 +74,15 @@ Examples:
   xr search -l "pattern"
   xr search -j 8 "pattern"
   xr search --worktree 'feat-x*' "pattern"
+  xr search --rev origin/HEAD "pattern"
   xr search --json "pattern"`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := parallel.ValidateJobs(searchJobs); err != nil {
 			return err
+		}
+		if cmd.Flags().Changed("rev") && strings.TrimSpace(searchRev) == "" {
+			return errors.New("--rev needs a branch, a tag or a commit")
 		}
 
 		cfg, err := config.LoadCommand(rootCmd)
@@ -88,6 +103,7 @@ Examples:
 			IgnoreCase: searchIgnoreCase,
 			Context:    searchContext,
 			UseRegex:   searchRegex,
+			Rev:        searchRev,
 			RepoFilter: repoFilter,
 			Jobs:       searchJobs,
 			OnRepoSearched: func(repo string, d time.Duration, err error) {
@@ -188,6 +204,7 @@ func init() {
 	searchCmd.Flags().StringArrayVarP(&searchTags, "tag", "t", nil, "limit search to repos with any of these tags (repeatable)")
 	searchCmd.Flags().BoolVar(&searchJSON, "json", false, "output in JSON format")
 	searchCmd.Flags().IntVarP(&searchJobs, "jobs", "j", 1, "number of repositories to search concurrently")
+	searchCmd.Flags().StringVar(&searchRev, "rev", "", "search the files of this branch, tag or commit instead of the working tree")
 	searchCmd.MarkFlagsMutuallyExclusive("files-with-matches", "context")
 	registerWorktreeFlag(searchCmd, &searchWorktree, "search")
 	cobra.CheckErr(searchCmd.RegisterFlagCompletionFunc("repo", shellcomp.CompleteRepoNames))
