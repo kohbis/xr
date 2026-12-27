@@ -208,7 +208,7 @@ func TestSearchBuiltin_GlobFilter(t *testing.T) {
 
 	opts := Options{
 		Pattern: "package",
-		Glob:    "*.go",
+		Globs:   []string{"*.go"},
 	}
 	matches, err := searchBuiltinAll(t, "repo", dir, opts)
 	if err != nil {
@@ -435,7 +435,7 @@ func TestSearchBuiltin_FixedStringDoesNotInterpretRegex(t *testing.T) {
 // searchRepo does, so tests do not have to enumerate files themselves.
 func searchBuiltinAll(t *testing.T, repoName, repoPath string, opts Options) ([]Match, error) {
 	t.Helper()
-	files, err := listFiles(t.Context(), repoPath, opts.Glob)
+	files, err := listFiles(t.Context(), repoPath, opts.Globs)
 	if err != nil {
 		return nil, err
 	}
@@ -533,24 +533,40 @@ func TestSearchRepo_EnginesAgree(t *testing.T) {
 		},
 		{
 			name: "glob without a separator matches at any depth",
-			opts: Options{Pattern: "needle", Glob: "*.go"},
+			opts: Options{Pattern: "needle", Globs: []string{"*.go"}},
 			want: "sub/nested.go:1:false:needle here\n" +
 				"top.go:1:false:needle here",
 		},
 		{
 			name: "glob with a separator matches the path",
-			opts: Options{Pattern: "needle", Glob: "sub/*.go"},
+			opts: Options{Pattern: "needle", Globs: []string{"sub/*.go"}},
 			want: "sub/nested.go:1:false:needle here",
 		},
 		{
 			name: "repeated ripgrep runs keep the order",
-			opts: Options{Pattern: "needle", Glob: "*.go"},
+			opts: Options{Pattern: "needle", Globs: []string{"*.go"}},
 			want: "sub/nested.go:1:false:needle here\n" +
 				"top.go:1:false:needle here",
 		},
 		{
+			name: "repeated globs select files matching any",
+			opts: Options{Pattern: "needle", Globs: []string{"*.txt", "sub/*.go"}},
+			want: "notes.txt:1:false:needle here\n" +
+				"sub/nested.go:1:false:needle here",
+		},
+		{
+			name: "exclusion wins whatever the order",
+			opts: Options{Pattern: "needle", Globs: []string{"!nested.go", "*.go"}},
+			want: "top.go:1:false:needle here",
+		},
+		{
+			name: "only exclusions keep everything else",
+			opts: Options{Pattern: "needle", Globs: []string{"!*.go", "!.github/*"}},
+			want: "notes.txt:1:false:needle here",
+		},
+		{
 			name: "regex",
-			opts: Options{Pattern: `need\w+`, UseRegex: true, Glob: "top.go"},
+			opts: Options{Pattern: `need\w+`, UseRegex: true, Globs: []string{"top.go"}},
 			want: "top.go:1:false:needle here",
 		},
 	}
@@ -574,7 +590,7 @@ func TestSearchRepo_BatchesLargeFileLists(t *testing.T) {
 	dir := buildParityFixture(t)
 	// Force many ripgrep invocations to prove batching does not lose or
 	// duplicate results.
-	files, err := listFiles(t.Context(), dir, "")
+	files, err := listFiles(t.Context(), dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -716,5 +732,22 @@ func initRepoWithNeedle(t *testing.T, dir string) {
 		if out, err := c.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
+	}
+}
+
+func TestFiles(t *testing.T) {
+	got := Files([]Match{
+		{Repo: "api", File: "a.go", Line: 1, IsContext: true},
+		{Repo: "api", File: "a.go", Line: 2},
+		{Repo: "api", File: "a.go", Line: 3, IsContext: true},
+		{Repo: "api", File: "a.go", Line: 4},
+		{Repo: "web", File: "a.go", Line: 1},
+	})
+	want := []FileMatches{{Repo: "api", File: "a.go", Matches: 2}, {Repo: "web", File: "a.go", Matches: 1}}
+	if !slices.Equal(got, want) {
+		t.Errorf("Files() = %+v, want %+v", got, want)
+	}
+	if Files(nil) == nil {
+		t.Error("Files(nil) must be empty rather than nil, which --json would print as null")
 	}
 }

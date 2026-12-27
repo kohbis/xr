@@ -15,7 +15,8 @@ import (
 )
 
 var (
-	searchGlob       string
+	searchGlobs      []string
+	searchFiles      bool
 	searchIgnoreCase bool
 	searchContext    int
 	searchRegex      bool
@@ -42,10 +43,24 @@ multi-threaded.
 selected repositories whose branch matches the glob, as listed by
 'xr worktree list -b'. Each worktree is reported as <repo>@<branch>.
 
+-g limits the files searched and may be repeated: a file has to match one of the
+globs. A glob starting with ! excludes files instead, and wins over the others.
+A glob without a / matches the file name at any depth, one with a / matches the
+path from the repository root; * does not match a /. An exclusion that matches a
+directory leaves out everything in it; vendor/ does so at any depth, /vendor only
+at the root.
+
+-l prints the files with matches instead of the matching lines. With --json they
+are in data.files, with the number of matching lines of each, instead of
+data.matches, and summary counts files instead of lines.
+
 Examples:
   xr search TODO
   xr search -t go TODO
   xr search -r project-a -g "*.go" "pattern"
+  xr search -g '*.go' -g '!*_test.go' "pattern"
+  xr search -g '!vendor' "pattern"
+  xr search -l "pattern"
   xr search -j 8 "pattern"
   xr search --worktree 'feat-x*' "pattern"
   xr search --json "pattern"`,
@@ -69,7 +84,7 @@ Examples:
 		failed := 0
 		opts := search.Options{
 			Pattern:    args[0],
-			Glob:       searchGlob,
+			Globs:      searchGlobs,
 			IgnoreCase: searchIgnoreCase,
 			Context:    searchContext,
 			UseRegex:   searchRegex,
@@ -99,6 +114,7 @@ Examples:
 			}
 		}
 		repoResults := searchRepoResults(searchedRepos, repoCounts)
+		files := search.Files(matches)
 		result := output.CommandResult{
 			Command: "search",
 			Summary: map[string]int{
@@ -109,6 +125,10 @@ Examples:
 			Data: map[string]any{
 				"matches": matches,
 			},
+		}
+		if searchFiles {
+			result.Summary = map[string]int{"matches": countMatches(matches), "files": len(files)}
+			result.Data = map[string]any{"files": files}
 		}
 		if searchJSON {
 			if err := output.PrintJSON(result); err != nil {
@@ -123,6 +143,17 @@ Examples:
 		}
 
 		currentRepo := ""
+		if searchFiles {
+			for _, f := range files {
+				if f.Repo != currentRepo {
+					output.PrintRepoHeader(f.Repo)
+					currentRepo = f.Repo
+				}
+				output.PrintMatchFile(f.Repo, f.File)
+			}
+			fmt.Printf("\n%d file(s) found.\n", len(files))
+			return exitcode.FailedIf(cmd, failed)
+		}
 		for _, m := range matches {
 			if m.Repo != currentRepo {
 				output.PrintRepoHeader(m.Repo)
@@ -148,7 +179,8 @@ func countMatches(matches []search.Match) int {
 
 func init() {
 	rootCmd.AddCommand(searchCmd)
-	searchCmd.Flags().StringVarP(&searchGlob, "glob", "g", "", "glob pattern to filter files (e.g. '*.go')")
+	searchCmd.Flags().StringArrayVarP(&searchGlobs, "glob", "g", nil, "limit to files matching this glob (e.g. '*.go'), or exclude them with a leading ! (repeatable)")
+	searchCmd.Flags().BoolVarP(&searchFiles, "files-with-matches", "l", false, "print the files with matches instead of the lines")
 	searchCmd.Flags().BoolVarP(&searchIgnoreCase, "ignore-case", "i", false, "case-insensitive search")
 	searchCmd.Flags().IntVarP(&searchContext, "context", "C", 0, "lines of context around matches")
 	searchCmd.Flags().BoolVarP(&searchRegex, "regex", "e", false, "treat pattern as regular expression")
@@ -156,6 +188,7 @@ func init() {
 	searchCmd.Flags().StringArrayVarP(&searchTags, "tag", "t", nil, "limit search to repos with any of these tags (repeatable)")
 	searchCmd.Flags().BoolVar(&searchJSON, "json", false, "output in JSON format")
 	searchCmd.Flags().IntVarP(&searchJobs, "jobs", "j", 1, "number of repositories to search concurrently")
+	searchCmd.MarkFlagsMutuallyExclusive("files-with-matches", "context")
 	registerWorktreeFlag(searchCmd, &searchWorktree, "search")
 	cobra.CheckErr(searchCmd.RegisterFlagCompletionFunc("repo", shellcomp.CompleteRepoNames))
 	cobra.CheckErr(searchCmd.RegisterFlagCompletionFunc("tag", shellcomp.CompleteTags))

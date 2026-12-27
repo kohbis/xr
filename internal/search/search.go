@@ -22,7 +22,7 @@ import (
 type Options struct {
 	RepoFilter []string
 	Pattern    string
-	Glob       string
+	Globs      []string // see matchGlobs
 	Context    int
 	IgnoreCase bool
 	UseRegex   bool
@@ -46,6 +46,30 @@ type Match struct {
 	Content   string
 	Line      int
 	IsContext bool
+}
+
+// FileMatches is how many lines of one file matched.
+type FileMatches struct {
+	Repo    string `json:"repo"`
+	File    string `json:"file"`
+	Matches int    `json:"matches"`
+}
+
+// Files reduces matches, ordered as Search returns them, to one entry per file.
+// Context lines are not counted.
+func Files(matches []Match) []FileMatches {
+	files := []FileMatches{}
+	for _, m := range matches {
+		if m.IsContext {
+			continue
+		}
+		if n := len(files); n > 0 && files[n-1].Repo == m.Repo && files[n-1].File == m.File {
+			files[n-1].Matches++
+			continue
+		}
+		files = append(files, FileMatches{Repo: m.Repo, File: m.File, Matches: 1})
+	}
+	return files
 }
 
 func Search(ctx context.Context, cfg *config.Config, wsDir string, opts Options) ([]Match, error) {
@@ -101,7 +125,7 @@ var searchRepoFunc = searchRepo
 // engines are given the same file list, so the results do not depend on
 // ripgrep being installed.
 func searchRepo(ctx context.Context, repoName, repoPath string, opts Options) ([]Match, error) {
-	files, err := listFiles(ctx, repoPath, opts.Glob)
+	files, err := listFiles(ctx, repoPath, opts.Globs)
 	if err != nil {
 		return nil, err
 	}
