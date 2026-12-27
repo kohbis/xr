@@ -460,7 +460,7 @@ func TestGitDiff_RespectsRepoFilter(t *testing.T) {
 		},
 	}
 
-	results := GitDiff(t.Context(), cfg, reposDir, []string{"alpha"}, nil, 1)
+	results := GitDiff(t.Context(), cfg, reposDir, []string{"alpha"}, nil, false, 1)
 	if len(results) != 1 {
 		t.Fatalf("got %d results, want 1 (beta excluded by filter): %+v", len(results), results)
 	}
@@ -484,7 +484,7 @@ func TestGitDiff_ReportsErrorForNonGitDir(t *testing.T) {
 		Workspace:    "./repos",
 		Repositories: []config.Repository{{Name: "plain", Path: "plain", Type: config.RepoTypeClone}},
 	}
-	results := GitDiff(t.Context(), cfg, reposDir, nil, nil, 1)
+	results := GitDiff(t.Context(), cfg, reposDir, nil, nil, false, 1)
 	if len(results) != 1 || results[0].Error == "" {
 		t.Fatalf("expected an error result for a non-git directory, got %+v", results)
 	}
@@ -599,7 +599,7 @@ func TestJobsDoNotChangeResults(t *testing.T) {
 		},
 		"git diff": func(jobs int) string {
 			var lines []string
-			for _, r := range GitDiff(t.Context(), cfg, reposDir, nil, nil, jobs) {
+			for _, r := range GitDiff(t.Context(), cfg, reposDir, nil, nil, false, jobs) {
 				lines = append(lines, r.Repo+":"+r.Error)
 			}
 			return strings.Join(lines, "\n")

@@ -39,8 +39,8 @@ func setupWorktreeWorkspace(t *testing.T) *config.Config {
 		Workspace: "./repos",
 		Worktrees: "./worktrees",
 		Repositories: []config.Repository{
-			{Name: "api", Path: "api", Type: config.RepoTypeClone, Tags: []string{"go"}},
-			{Name: "web", Path: "web", Type: config.RepoTypeClone},
+			{Name: "api", Path: "api", Branch: "main", Type: config.RepoTypeClone, Tags: []string{"go"}},
+			{Name: "web", Path: "web", Branch: "main", Type: config.RepoTypeClone},
 		},
 	}
 }
@@ -115,8 +115,8 @@ func TestResolveTargets_Worktrees(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(wsDir, r.Path, ".git")); err != nil {
 					t.Errorf("%s: %s is not a worktree: %v", r.Name, r.Path, err)
 				}
-				if r.Branch == "" || !strings.HasSuffix(r.Name, "@"+r.Branch) {
-					t.Errorf("%s: Branch = %q, want the worktree's branch", r.Name, r.Branch)
+				if r.Branch != "main" {
+					t.Errorf("%s: Branch = %q, want main, the branch in repos.yaml", r.Name, r.Branch)
 				}
 			}
 		})

@@ -48,6 +48,7 @@ A source starting with `/` or `~` is a `symlink` when `type` is omitted; any oth
 | Delete finished branches that have no worktree | `xr repo sync --update --prune`, then `xr branch prune --merged --pr-merged --closed --dry-run`, then the same with `--yes` |
 | Absolute path of each repo | `xr exec -- sh -c 'echo "$XR_REPO_NAME $XR_REPO_PATH"'` |
 | Run / search / diff in a task's worktrees | `xr exec --worktree GLOB -- <command>` (also `search`, `diff`) |
+| Everything a task changed | `xr diff --worktree GLOB --from-base` |
 | Directory layout | `xr tree` |
 | Ignore the workspace directory | `xr repo gitignore` |
 | Check tools, config, and drift from repos.yaml | `xr doctor` |
@@ -58,7 +59,7 @@ A source starting with `/` or `~` is a `symlink` when `type` is omitted; any oth
 A task is a branch name shared by the repositories it touches; xr stores nothing else about it.
 
 1. `xr repo sync --update` so origin is current, then `xr worktree add feat-x -r api -r web --create`. The branch starts from `origin/<branch>` of each repository's repos.yaml `branch`.
-2. Work and test in the task's worktrees: `xr exec --worktree 'feat-x*' -- go test ./...`, `xr search --worktree 'feat-x*' PATTERN`, `xr diff --worktree 'feat-x*'`.
+2. Work and test in the task's worktrees: `xr exec --worktree 'feat-x*' -- go test ./...`, `xr search --worktree 'feat-x*' PATTERN`, `xr diff --worktree 'feat-x*' --from-base` (everything since the base, commits included; without `--from-base` only unstaged changes). To move the task onto the current origin: `xr repo sync --update`, then `xr exec --worktree 'feat-x*' -- sh -c 'git rebase "$XR_REPO_BASE"'`.
 3. Open pull requests per repository (for example `xr exec --worktree 'feat-x*' -- gh pr create --fill`), then follow them with `xr worktree list -b 'feat-x*' --pr --json`.
 4. Once they are merged or closed: `xr repo sync --update --prune`, then `xr worktree prune --merged --pr-merged --closed -b 'feat-x*' --delete-branch --dry-run`. Check the listed worktrees, then run the same command with `--yes` in place of `--dry-run`. Branches of the task without a worktree are left; delete them with `xr branch prune --merged --pr-merged --closed -b 'feat-x*' --dry-run`, then the same with `--yes`.
 
@@ -72,7 +73,7 @@ A task is a branch name shared by the repositories it touches; xr stores nothing
 
 ## Constraints
 
-**`xr exec`** runs the command directly, with no shell. Pipelines need `xr exec -- bash -c '...'`. Each repository gets `XR_REPO_NAME` and `XR_REPO_PATH`. Git's repository-local variables (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, ...) are not passed on, so each child sees its own repository. `--fail-fast` does not start the command in repositories that have not started after one fails; with `--jobs`, repositories already running finish.
+**`xr exec`** runs the command directly, with no shell. Pipelines need `xr exec -- bash -c '...'`. Each repository gets `XR_REPO_NAME`, `XR_REPO_PATH` and `XR_REPO_BASE` (the ref its work starts from, such as `origin/main`; empty when repos.yaml has no `branch` and `origin/HEAD` is not set). Git's repository-local variables (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, ...) are not passed on, so each child sees its own repository. `--fail-fast` does not start the command in repositories that have not started after one fails; with `--jobs`, repositories already running finish.
 
 **`xr search`** searches files git knows about (tracked, plus untracked that are not ignored) and skips binaries. A glob with no separator matches the file name at any depth (`*.go`); one with a separator matches the relative path (`cmd/*.go`). Results are the same whether or not `rg` is installed, and whatever `-j` is set to.
 
