@@ -48,6 +48,44 @@ func TestMatchGlob_InvalidPattern(t *testing.T) {
 	}
 }
 
+func TestMatchGlobs_ExcludesDirectories(t *testing.T) {
+	tests := []struct {
+		glob, rel string
+		want      bool
+	}{
+		{"!vendor", "vendor/x/v.go", false},
+		{"!vendor", "sub/vendor/v.go", false},
+		{"!vendor/", "vendor/x/v.go", false},
+		{"!vendor/*", "vendor/x/v.go", false},
+		{"!vendor/**", "vendor/x/v.go", false},
+		{"!vendor/**", "sub/vendor/v.go", true}, // anchored to the root
+		{"!**/vendor/**", "sub/vendor/v.go", false},
+		{"!sub/vendor", "sub/vendor/v.go", false},
+		{"!/vendor", "vendor/x/v.go", false},
+		{"!/vendor", "sub/vendor/v.go", true},
+		{"!*/", "sub/v.go", false},
+		{"!*/", "main.go", true}, // not a directory
+		{"!vendor", "vendored/v.go", true},
+		{"!vendor", "main.go", true},
+	}
+	for _, tt := range tests {
+		got, err := matchGlobs([]string{tt.glob}, tt.rel)
+		if err != nil || got != tt.want {
+			t.Errorf("matchGlobs(%q, %q) = %t, %v; want %t", tt.glob, tt.rel, got, err, tt.want)
+		}
+	}
+	if _, err := matchGlobs([]string{"!"}, "main.go"); err == nil {
+		t.Error("a bare ! must be an error rather than exclude every file")
+	}
+}
+
+func TestMatchGlobs_InvalidPattern(t *testing.T) {
+	// Reported even though the first glob already rules the file out.
+	if _, err := matchGlobs([]string{"!*.go", "!["}, "main.go"); err == nil {
+		t.Fatal("expected an error for a malformed exclusion")
+	}
+}
+
 func TestListFiles_NonGitDirectorySkipsGitDir(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0755); err != nil {
@@ -66,7 +104,7 @@ func TestListFiles_NonGitDirectorySkipsGitDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	files, err := listFiles(t.Context(), dir, "")
+	files, err := listFiles(t.Context(), dir, nil)
 	if err != nil {
 		t.Fatalf("listFiles() error = %v", err)
 	}

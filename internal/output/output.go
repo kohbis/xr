@@ -153,6 +153,15 @@ func PrintMatchSimple(repo, file string, line int, content string, isContext boo
 	)
 }
 
+// PrintMatchFile prints the location of a file with matches, in the form
+// PrintMatchSimple gives it.
+func PrintMatchFile(repo, file string) {
+	fmt.Printf("%s%s%s/%s%s%s\n",
+		c(colorGreen), repo, c(colorReset),
+		c(colorBlue), file, c(colorReset),
+	)
+}
+
 // PrintWarning prints a warning to stderr, so it stays out of the stdout a
 // caller may pipe or redirect (search and diff results, --json output).
 func PrintWarning(msg string) {
