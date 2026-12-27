@@ -630,6 +630,37 @@ func TestSearchRepo_EnginesAgreeOnPathsThatAreNotFiles(t *testing.T) {
 	}
 }
 
+func TestSearchRepo_EnginesAgreeOnUnreadableFile(t *testing.T) {
+	dir := buildParityFixture(t)
+	unreadable := filepath.Join(dir, "notes.txt")
+	if err := os.Chmod(unreadable, 0); err != nil {
+		t.Fatal(err)
+	}
+	if isReadable(unreadable) {
+		t.Skip("permissions do not apply to this user")
+	}
+
+	for _, tc := range []struct{ glob, want string }{
+		{"", ".github/ci.yml:1:false:needle here\nsub/nested.go:1:false:needle here\ntop.go:1:false:needle here"},
+		{"notes.txt", ""},
+	} {
+		for _, useRipgrep := range []bool{false, true} {
+			opts := Options{Pattern: "needle", Globs: []string{tc.glob}}
+			if got := summarize(searchWithEngine(t, useRipgrep, dir, opts)); got != tc.want {
+				t.Errorf("glob %q, ripgrep %t =\n%s\nwant:\n%s", tc.glob, useRipgrep, got, tc.want)
+			}
+		}
+	}
+
+	// Other failures are still reported, with and without an unreadable file.
+	opts := Options{Pattern: "(", UseRegex: true}
+	for _, d := range []string{dir, buildParityFixture(t)} {
+		if matches, err := searchRepo(t.Context(), "repo", d, opts); err == nil {
+			t.Errorf("invalid pattern = %v, want an error", matches)
+		}
+	}
+}
+
 func TestSearchRepo_BatchesLargeFileLists(t *testing.T) {
 	dir := buildParityFixture(t)
 	// Force many ripgrep invocations to prove batching does not lose or

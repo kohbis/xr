@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -64,5 +65,6 @@ func ListFiles(ctx context.Context, repoPath string) ([]string, error) {
 			files = append(files, p)
 		}
 	}
-	return files, nil
+	// A file in a merge conflict is listed once for each side.
+	return slices.Compact(files), nil
 }

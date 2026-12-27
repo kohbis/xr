@@ -197,22 +197,52 @@ func searchWithRipgrep(ctx context.Context, repoName, repoPath string, files []s
 
 	var matches []Match
 	for _, batch := range batchFiles(files, ripgrepArgvBudget) {
-		cmd := exec.Command("rg", append(slices.Clone(base), batch...)...)
-		// Paths are relative, so ripgrep reports them relative too.
-		cmd.Dir = repoPath
-		_, end := telemetry.StartProcess(ctx, cmd, 1) // 1: no match
-		out, err := cmd.Output()
-		end(err)
+		out, err := runRipgrep(ctx, repoPath, base, batch)
 		if err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-				continue // no matches in this batch
+			// One file it cannot read fails the whole batch, where the builtin
+			// engine skips the file. Files are only opened to check once that
+			// happened: doing it for every search is slow.
+			readable := slices.DeleteFunc(slices.Clone(batch), func(rel string) bool {
+				return !isReadable(filepath.Join(repoPath, filepath.FromSlash(rel)))
+			})
+			if len(readable) == len(batch) {
+				return nil, err
 			}
-			return nil, fmt.Errorf("ripgrep: %w", err)
+			if len(readable) == 0 {
+				continue // without paths ripgrep would search the directory
+			}
+			if out, err = runRipgrep(ctx, repoPath, base, readable); err != nil {
+				return nil, err
+			}
 		}
 		matches = append(matches, parseRipgrepOutput(repoName, string(out))...)
 	}
 	return matches, nil
+}
+
+// runRipgrep returns what ripgrep prints for files, which is nothing when none
+// of them matches.
+func runRipgrep(ctx context.Context, repoPath string, args, files []string) ([]byte, error) {
+	cmd := exec.Command("rg", slices.Concat(args, files)...)
+	// Paths are relative, so ripgrep reports them relative too.
+	cmd.Dir = repoPath
+	_, end := telemetry.StartProcess(ctx, cmd, 1) // 1: no match
+	out, err := cmd.Output()
+	end(err)
+	var exitErr *exec.ExitError
+	if err != nil && (!errors.As(err, &exitErr) || exitErr.ExitCode() != 1) {
+		return nil, fmt.Errorf("ripgrep: %w", err)
+	}
+	return out, nil
+}
+
+func isReadable(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
 }
 
 // batchFiles splits paths into groups whose combined length stays within
