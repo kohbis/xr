@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -767,6 +768,73 @@ func TestAttachPullRequests(t *testing.T) {
 	}
 	if e := byBranch["feat-err"]; e.PR != nil || e.PRError == "" {
 		t.Errorf("feat-err = %+v, want PRError", e)
+	}
+}
+
+// --jobs is a speed knob: entries keep the order of the repositories, and each
+// pull request lands on its own branch, whichever worker finishes first.
+func TestListAndAttach_JobsDoNotChangeResults(t *testing.T) {
+	m, repo := setupRepo(t)
+	repos := []config.Repository{repo}
+	for _, name := range []string{"bravo", "charlie", "delta"} {
+		dir := filepath.Join(m.reposDir(), name)
+		runGit(t, m.reposDir(), "clone", "-q", filepath.Join(m.reposDir(), repo.Path), dir)
+		repos = append(repos, config.Repository{Name: name, Path: name, Type: config.RepoTypeClone})
+	}
+	m.Config.Repositories = repos
+	branches := []string{"feat-a", "feat-b", "feat-c"}
+	for _, b := range branches {
+		if _, err := m.Add(t.Context(), b, repos, AddOptions{Create: true}); err != nil {
+			t.Fatalf("Add(%s) error = %v", b, err)
+		}
+	}
+	var running, most atomic.Int32
+	m.FindPullRequest = func(_ context.Context, repoDir, branch string) (*github.PullRequest, error) {
+		now := running.Add(1)
+		defer running.Add(-1)
+		for old := most.Load(); now > old && !most.CompareAndSwap(old, now); old = most.Load() {
+		}
+		n := slices.Index(branches, branch)
+		time.Sleep(time.Duration(len(branches)-n) * 2 * time.Millisecond) // later branches finish first
+		if n == 1 {
+			return nil, errors.New("lookup failed in " + filepath.Base(repoDir))
+		}
+		return &github.PullRequest{Number: n + 1, State: github.StateOpen}, nil
+	}
+
+	list := func(jobs int) []string {
+		t.Helper()
+		m.Jobs = jobs
+		entries, err := m.List(t.Context(), repos, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.AttachPullRequests(t.Context(), entries); err != nil {
+			t.Fatal(err)
+		}
+		var lines []string
+		for _, e := range entries {
+			number := 0
+			if e.PR != nil {
+				number = e.PR.Number
+			}
+			lines = append(lines, fmt.Sprintf("%s %s #%d %s", e.Repo, e.Branch, number, e.PRError))
+		}
+		return lines
+	}
+	want := list(1)
+	if len(want) != len(repos)*len(branches) {
+		t.Fatalf("sequential run listed %d entries, want %d: %v", len(want), len(repos)*len(branches), want)
+	}
+	if n := most.Load(); n != 1 {
+		t.Errorf("jobs=1 ran %d lookups at once, want 1", n)
+	}
+	got := list(8)
+	if n := most.Load(); n < 2 {
+		t.Error("jobs=8 never ran two lookups at once")
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("jobs=8:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

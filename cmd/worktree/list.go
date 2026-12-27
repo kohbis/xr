@@ -7,6 +7,7 @@ import (
 
 	"github.com/kohbis/xr/internal/github"
 	"github.com/kohbis/xr/internal/output"
+	"github.com/kohbis/xr/internal/parallel"
 	"github.com/kohbis/xr/internal/shellcomp"
 	wt "github.com/kohbis/xr/internal/worktree"
 	"github.com/spf13/cobra"
@@ -18,6 +19,7 @@ var (
 	listBranch string
 	listPR     bool
 	listJSON   bool
+	listJobs   int
 )
 
 var listCmd = &cobra.Command{
@@ -41,18 +43,25 @@ pending). Pull requests from forks are ignored. It reads GitHub through the gh
 CLI, so it needs gh installed and logged in, and fails when XR_NO_GH is set. A
 repository whose origin is not on GitHub shows ? and a warning.
 
+--jobs reads several repositories at once, and with --pr looks up several pull
+requests at once. The output is the same.
+
 Examples:
   xr worktree list
   xr worktree list -b 'feat-x*'
   xr worktree list -t backend
   xr worktree list -r api --json
-  xr worktree list -b 'feat-x*' --pr`,
+  xr worktree list -b 'feat-x*' --pr -j 8`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := parallel.ValidateJobs(listJobs); err != nil {
+			return err
+		}
 		m, err := newManager(cmd)
 		if err != nil {
 			return err
 		}
+		m.Jobs = listJobs
 		repos, err := m.SelectRepos(listRepos, listTags)
 		if err != nil {
 			return err
@@ -162,5 +171,6 @@ func init() {
 	listCmd.Flags().StringVarP(&listBranch, "branch", "b", "", "filter branches by glob pattern (e.g. 'feat-x*')")
 	listCmd.Flags().BoolVar(&listPR, "pr", false, "show the latest pull request of each branch (uses gh)")
 	listCmd.Flags().BoolVar(&listJSON, "json", false, "output in JSON format")
+	listCmd.Flags().IntVarP(&listJobs, "jobs", "j", 1, "number of repositories, and pull requests with --pr, to read concurrently")
 	cobra.CheckErr(listCmd.RegisterFlagCompletionFunc("repo", shellcomp.CompleteRepoNames))
 }
