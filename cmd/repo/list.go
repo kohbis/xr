@@ -11,6 +11,7 @@ import (
 	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/git"
 	"github.com/kohbis/xr/internal/output"
+	"github.com/kohbis/xr/internal/parallel"
 	"github.com/kohbis/xr/internal/shellcomp"
 	"github.com/spf13/cobra"
 )
@@ -23,6 +24,7 @@ var (
 	listJSON bool
 	listRepo []string
 	listTags []string
+	listJobs int
 )
 
 var listCmd = &cobra.Command{
@@ -33,12 +35,18 @@ var listCmd = &cobra.Command{
 Use --repo to limit the listing to specific repositories; they are shown in
 repos.yaml order regardless of the order the flags are given in.
 
+--jobs reads the state of several repositories at once. The output is the same.
+
 Examples:
   xr repo list
+  xr repo list -j 8
   xr repo list -r api -r web
   xr repo list -t go
   xr repo list --json`,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := parallel.ValidateJobs(listJobs); err != nil {
+			return err
+		}
 		cfg, err := config.LoadCommand(cmd)
 		if err != nil {
 			return err
@@ -62,9 +70,14 @@ Examples:
 		if _, err := fmt.Fprintln(w, "NAME\tTYPE\tTAGS\tBRANCH\tCURRENT\tSTATUS\tPATH\tSOURCE"); err != nil {
 			return err
 		}
-		for _, r := range repos {
+		type runtime struct{ current, status string }
+		runtimes := parallel.Results(len(repos), listJobs, func(i int) runtime {
+			current, status := repoRuntimeStatus(cmd.Context(), filepath.Join(wsDir, repos[i].Path))
+			return runtime{current, status}
+		})
+		for i, r := range repos {
 			repoPath := filepath.Join(wsDir, r.Path)
-			current, status := repoRuntimeStatus(cmd.Context(), repoPath)
+			current, status := runtimes[i].current, runtimes[i].status
 			source := formatSource(cfg.Path, r.Source)
 			tags := strings.Join(r.Tags, ",")
 			rows = append(rows, map[string]string{
@@ -148,6 +161,7 @@ func init() {
 	listCmd.Flags().BoolVar(&listJSON, "json", false, "output in JSON format")
 	listCmd.Flags().StringArrayVarP(&listRepo, "repo", "r", nil, "limit to specific repos (repeatable)")
 	listCmd.Flags().StringArrayVarP(&listTags, "tag", "t", nil, "limit to repos with any of these tags (repeatable)")
+	listCmd.Flags().IntVarP(&listJobs, "jobs", "j", 1, "number of repositories to read concurrently")
 	cobra.CheckErr(listCmd.RegisterFlagCompletionFunc("repo", shellcomp.CompleteRepoNames))
 	cobra.CheckErr(listCmd.RegisterFlagCompletionFunc("tag", shellcomp.CompleteTags))
 }

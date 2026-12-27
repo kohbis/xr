@@ -24,6 +24,7 @@ import (
 	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/git"
 	"github.com/kohbis/xr/internal/github"
+	"github.com/kohbis/xr/internal/parallel"
 	"github.com/kohbis/xr/internal/pathsafe"
 	"github.com/kohbis/xr/internal/telemetry"
 )
@@ -38,6 +39,9 @@ type Manager struct {
 	// repository at repoDir. Nil means github.LatestPullRequestFor; tests set it
 	// to avoid running gh.
 	FindPullRequest func(ctx context.Context, repoDir, branch string) (*github.PullRequest, error)
+	// Jobs is how many repositories List reads, and how many pull requests
+	// AttachPullRequests looks up, at once. Values below 2 do one at a time.
+	Jobs int
 }
 
 func New(root string, cfg *config.Config) *Manager {
@@ -156,38 +160,58 @@ func (m *Manager) List(ctx context.Context, repos []config.Repository, branchPat
 		return nil, err
 	}
 
+	type listed struct {
+		entries []Entry
+		err     error
+	}
+	results := parallel.Results(len(repos), m.Jobs, func(i int) listed {
+		entries, err := m.listRepo(ctx, repos[i], branchPattern)
+		return listed{entries, err}
+	})
+
 	var entries []Entry
-	for _, repo := range repos {
-		dir, err := m.RepoDir(repo)
-		if err != nil {
+	for _, r := range results {
+		if r.err != nil {
+			return nil, r.err
+		}
+		entries = append(entries, r.entries...)
+	}
+	return entries, nil
+}
+
+// listRepo is List for one repository; one that is not available in the
+// workspace has no entries.
+func (m *Manager) listRepo(ctx context.Context, repo config.Repository, branchPattern string) ([]Entry, error) {
+	dir, err := m.RepoDir(repo)
+	if err != nil {
+		return nil, nil
+	}
+	worktrees, err := git.Worktrees(ctx, dir)
+	if err != nil {
+		return nil, fmt.Errorf("listing worktrees of %s: %w", repo.Name, err)
+	}
+	var entries []Entry
+	for _, wt := range worktrees {
+		if wt.Main || wt.Bare {
 			continue
 		}
-		worktrees, err := git.Worktrees(ctx, dir)
+		ok, err := matchBranch(branchPattern, wt.Branch)
 		if err != nil {
-			return nil, fmt.Errorf("listing worktrees of %s: %w", repo.Name, err)
+			return nil, err
 		}
-		for _, wt := range worktrees {
-			if wt.Main || wt.Bare {
-				continue
-			}
-			ok, err := matchBranch(branchPattern, wt.Branch)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				continue
-			}
-			entries = append(entries, Entry{
-				Repo:     repo.Name,
-				Branch:   wt.Branch,
-				Path:     wt.Path,
-				Head:     wt.Head,
-				Detached: wt.Detached,
-				Locked:   wt.Locked,
-				Prunable: wt.Prunable,
-				Status:   worktreeStatus(ctx, wt),
-			})
+		if !ok {
+			continue
 		}
+		entries = append(entries, Entry{
+			Repo:     repo.Name,
+			Branch:   wt.Branch,
+			Path:     wt.Path,
+			Head:     wt.Head,
+			Detached: wt.Detached,
+			Locked:   wt.Locked,
+			Prunable: wt.Prunable,
+			Status:   worktreeStatus(ctx, wt),
+		})
 	}
 	return entries, nil
 }
@@ -285,27 +309,26 @@ func (m *Manager) AttachPullRequests(ctx context.Context, entries []Entry) error
 	}
 
 	dirByRepo := m.repoDirs(m.Config.Repositories)
-	for i := range entries {
-		e := &entries[i]
+	attached := parallel.Results(len(entries), m.Jobs, func(i int) Entry {
+		e := entries[i]
 		if e.Branch == "" {
-			continue
+			return e
 		}
 		dir, ok := dirByRepo[e.Repo]
 		if !ok {
 			e.PRError = "repository not available in workspace"
-			continue
+			return e
 		}
-		var pr *github.PullRequest
 		err := inRepo(ctx, e.Repo, e.Branch, func(ctx context.Context) (err error) {
-			pr, err = find(ctx, dir, e.Branch)
+			e.PR, err = find(ctx, dir, e.Branch)
 			return err
 		})
 		if err != nil {
-			e.PRError = err.Error()
-			continue
+			e.PR, e.PRError = nil, err.Error()
 		}
-		e.PR = pr
-	}
+		return e
+	})
+	copy(entries, attached)
 	return nil
 }
 
