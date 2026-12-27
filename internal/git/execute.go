@@ -27,11 +27,16 @@ func RunOK(ctx context.Context, dir string, ok []int, args ...string) error {
 }
 
 func RunWithIO(ctx context.Context, dir string, stdout, stderr io.Writer, args ...string) error {
+	return RunWithIOOK(ctx, dir, nil, stdout, stderr, args...)
+}
+
+// RunWithIOOK is RunWithIO with exit codes that are answers; see RunOK.
+func RunWithIOOK(ctx context.Context, dir string, ok []int, stdout, stderr io.Writer, args ...string) error {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	_, end := telemetry.StartProcess(ctx, cmd)
+	_, end := telemetry.StartProcess(ctx, cmd, ok...)
 	err := cmd.Run()
 	end(err)
 	return err
@@ -52,14 +57,9 @@ func RunOutputOK(ctx context.Context, dir string, ok []int, args ...string) ([]b
 }
 
 func RunCombinedOutput(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	return RunCombinedOutputOK(ctx, dir, nil, args...)
-}
-
-// RunCombinedOutputOK is RunCombinedOutput with exit codes that are answers; see RunOK.
-func RunCombinedOutputOK(ctx context.Context, dir string, ok []int, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	_, end := telemetry.StartProcess(ctx, cmd, ok...)
+	_, end := telemetry.StartProcess(ctx, cmd)
 	out, err := cmd.CombinedOutput()
 	end(err)
 	return out, err

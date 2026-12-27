@@ -472,6 +472,45 @@ func TestGitDiff_RespectsRepoFilter(t *testing.T) {
 	}
 }
 
+func TestGitDiff_ChangedFollowsTheDiffNotTheWarnings(t *testing.T) {
+	reposDir := t.TempDir()
+	dir := filepath.Join(reposDir, "api")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	gitInitOrSkip(t, dir)
+	file := filepath.Join(dir, "f.txt")
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("one\n")
+	runGit(t, dir, "add", ".")
+	runGit(t, dir, "-c", "user.email=xr@test", "-c", "user.name=xr", "commit", "-q", "-m", "init", "--no-gpg-sign")
+	// A branch and a tag of one name make git warn on stderr.
+	runGit(t, dir, "branch", "twice")
+	runGit(t, dir, "tag", "twice")
+	cfg := &config.Config{Repositories: []config.Repository{{Name: "api", Path: "api"}}}
+	run := func(args ...string) GitDiffResult {
+		return GitDiff(t.Context(), cfg, reposDir, nil, args, false, 1)[0]
+	}
+
+	if r := run("twice"); r.Changed || r.Output != "" || r.Stderr == "" || r.Error != "" {
+		t.Errorf("warning without a diff = %+v, want unchanged with the warning in Stderr only", r)
+	}
+	write("two\n")
+	if r := run("--name-only", "twice"); !r.Changed || r.Output != "f.txt\n" {
+		t.Errorf("diff with a warning = %+v, want changed and only the file name in Output", r)
+	}
+	for _, flag := range []string{"--quiet", "--no-patch"} {
+		if r := run("--exit-code", flag); !r.Changed || r.Output != "" || r.Error != "" {
+			t.Errorf("%s = %+v, want changed without output", flag, r)
+		}
+	}
+}
+
 func TestGitDiff_ReportsErrorForNonGitDir(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not in PATH")

@@ -99,8 +99,7 @@ When `OTEL_EXPORTER_OTLP_ENDPOINT` is set, xr exports its own spans (command, th
 | `xr search`, `xr exec`, `xr doctor` | yes | no |
 | `xr worktree list` / `add` / `remove` / `prune` | yes | no |
 | `xr branch prune` | yes | no |
-| `xr diff file` / `pattern` / `history` | yes | yes |
-| `xr diff` (git diff) | no | no |
+| `xr diff`, `xr diff file` / `pattern` / `history` | yes | yes |
 
 Prefer `--json` when the next step reads the result. `--no-color` keeps logs free of ANSI sequences. `xr repo sync --json` also disables prompts.
 
@@ -125,6 +124,7 @@ Every `--json` output has the same top-level keys: `command`, `summary` (counts)
 ```
 
 - `duration_ms` at the top level is the wall time of the whole command in milliseconds. `repos[].duration_ms` is the milliseconds xr spent working on that repository (under `--jobs`, its own wall time, not the command's), so it shows which repository made a command slow. It is the time xr spent on that repository's own step, and absent when there was no such step: the repository is missing from the workspace, was cancelled before it started (`exec --fail-fast`), or, for `worktree prune` and `branch prune`, was only judged by the finished check, whose time (including any `gh` lookups) is in the top-level `duration_ms`. `worktree` and `branch` commands report a repository that is not available in the workspace as a failed outcome with a duration. `repo list`, `doctor`, `worktree list` and `repo import` report none per repository. A run under a millisecond reports `0`.
+- `xr diff --json` gives each repository status `changed`, `unchanged` or `failed`, and what git printed in `data.diffs[]` (`repo`, `output`, `stderr` when git warned or failed, `error` when the repository failed). A patch can be large: pass `-- --stat` or `-- --name-only` to see the extent first.
 - `xr search --json` lists every searched repository in `repos[]`, in configuration order, with status `matched`, `no_matches` (`metrics.matches` is `0`) or `failed`.
 - Read a repository's state from `repos[].status` (`ok`, `missing` or `failed`). `data.rows[].status` is the marker printed in the table.
 - `data.rows[].path` is the `path` from `repos.yaml`, relative to the workspace directory. It is not an absolute path. `XR_REPO_PATH` in `xr exec` is the absolute path.
