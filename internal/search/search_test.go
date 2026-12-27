@@ -661,6 +661,50 @@ func TestSearchRepo_Rev(t *testing.T) {
 	}
 }
 
+// git lists paths that are not files on disk, and the engines treat those
+// differently when they are handed over.
+func TestSearchRepo_EnginesAgreeOnPathsThatAreNotFiles(t *testing.T) {
+	dir := buildParityFixture(t)
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("-c", "protocol.file.allow=always", "submodule", "add", "-q", buildParityFixture(t), "module")
+	for link, target := range map[string]string{"dirlink": "sub", "filelink.go": "top.go"} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("add", "-A")
+	if err := os.Remove(filepath.Join(dir, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Checked on its own, so that a machine without ripgrep covers it too.
+	files, err := listFiles(t.Context(), dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFiles := []string{".github/ci.yml", ".gitignore", ".gitmodules", "bin.dat", "filelink.go", "near.md", "sub/nested.go", "top.go"}
+	if !slices.Equal(files, wantFiles) {
+		t.Errorf("listFiles() = %q, want %q", files, wantFiles)
+	}
+
+	want := ".github/ci.yml:1:false:needle here\n" +
+		"filelink.go:1:false:needle here\n" +
+		"sub/nested.go:1:false:needle here\n" +
+		"top.go:1:false:needle here"
+	for _, useRipgrep := range []bool{false, true} {
+		if got := summarize(searchWithEngine(t, useRipgrep, dir, Options{Pattern: "needle"})); got != want {
+			t.Errorf("ripgrep %t =\n%s\nwant:\n%s", useRipgrep, got, want)
+		}
+	}
+}
+
 func TestSearchRepo_BatchesLargeFileLists(t *testing.T) {
 	dir := buildParityFixture(t)
 	// Force many ripgrep invocations to prove batching does not lose or

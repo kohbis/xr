@@ -37,6 +37,10 @@ var searchCmd = &cobra.Command{
 	Long: `Search for a pattern across all repositories in the workspace.
 Uses ripgrep if available, falls back to built-in grep.
 
+In a git repository, ignored files are not searched, and neither is the inside of
+a submodule: add its repository to repos.yaml to search it. A directory that git
+does not manage is searched whole.
+
 --jobs searches several repositories at once. Results are reported in
 repos.yaml order regardless, so concurrency does not change the output. With
 ripgrep installed the gain is smaller, since each search is already

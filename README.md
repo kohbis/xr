@@ -119,4 +119,3 @@ A TraceQL query for the repositories that failed:
 ## For AI Agents
 
 - **Using `xr`**: see [`SKILL.md`](./SKILL.md). `xr skill` prints it.
-- **Contributing to `xr`**: see [`AGENTS.md`](./AGENTS.md).
