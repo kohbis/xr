@@ -32,7 +32,11 @@ unchanged. Use an explicit shell for pipelines or globbing:
 
   xr exec -- bash -c 'go build ./... 2>&1 | tail -5'
 
-Each repository runs with XR_REPO_NAME and XR_REPO_PATH set in the environment.
+Each repository runs with XR_REPO_NAME and XR_REPO_PATH set in the environment,
+and XR_REPO_BASE to the ref its work starts from: origin/<branch> of the branch
+in repos.yaml, else that local branch; with no branch configured, the branch
+origin/HEAD points to. It is empty when no branch is configured and origin/HEAD
+is not set; a configured branch is passed on without checking that it exists.
 Git's repository-local variables (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...)
 are not passed on, so each command sees its own repository even when xr was
 started from a git hook or 'git rebase -x'.
@@ -60,6 +64,7 @@ Examples:
   xr exec -t go -r api -- go test ./...
   xr exec -j 8 -- git fetch --prune
   xr exec --worktree 'feat-x*' -- go test ./...
+  xr exec --worktree 'feat-x*' -- sh -c 'git rebase "$XR_REPO_BASE"'
   xr exec --json -- git status --porcelain`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {

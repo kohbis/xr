@@ -22,6 +22,7 @@ var (
 	diffReport   string
 	diffJobs     int
 	diffWorktree string
+	diffFromBase bool
 )
 
 var diffCmd = &cobra.Command{
@@ -41,6 +42,13 @@ runs the mode in worktrees instead of the workspace checkouts: those of the
 selected repositories whose branch matches the glob, as listed by
 'xr worktree list -b'. Each worktree is reported as <repo>@<branch>.
 
+Like git diff, this shows uncommitted, unstaged changes. --from-base shows
+everything done on the branch instead: committed, staged and unstaged changes
+since it left its base. The base is resolved per repository: origin/<branch> of
+the branch in repos.yaml, else that local branch; with no branch configured, the
+branch origin/HEAD points to. Run 'xr repo sync --update' first so origin is
+current. Untracked files are not shown.
+
 Examples:
   xr diff
   xr diff -- --stat
@@ -48,6 +56,7 @@ Examples:
   xr diff -r project-a
   xr diff -t backend
   xr diff --worktree 'feat-x*' -- --stat
+  xr diff --worktree 'feat-x*' --from-base
   xr diff file go.mod
   xr diff pattern "version" -r project-a
   xr diff history "fix:" --json`,
@@ -152,7 +161,7 @@ func runDiffGit(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	failed := 0
-	for _, r := range diff.GitDiff(cmd.Context(), cfg, wsDir, repoFilter, args, diffJobs) {
+	for _, r := range diff.GitDiff(cmd.Context(), cfg, wsDir, repoFilter, args, diffFromBase, diffJobs) {
 		output.PrintRepoHeader(r.Repo)
 		fmt.Print(r.Output)
 		if r.Error != "" {
@@ -325,6 +334,7 @@ func init() {
 	rootCmd.AddCommand(diffCmd)
 
 	registerDiffRepoFlag(diffCmd)
+	diffCmd.Flags().BoolVar(&diffFromBase, "from-base", false, "show everything since the branch left its base, commits included")
 
 	registerDiffRepoFlag(diffFileCmd)
 	registerDiffOutputFlags(diffFileCmd)

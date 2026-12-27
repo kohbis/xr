@@ -74,8 +74,9 @@ type RepoTiming struct {
 
 // repoTarget is one repository a scan covers.
 type repoTarget struct {
-	name string
-	path string
+	name   string
+	path   string
+	branch string // as configured in repos.yaml
 }
 
 // repoTargets returns the repositories to scan in configuration order, applying
@@ -87,7 +88,7 @@ func repoTargets(cfg *config.Config, wsDir string, repoFilter []string) []repoTa
 		if _, err := os.Stat(repoPath); os.IsNotExist(err) {
 			continue
 		}
-		targets = append(targets, repoTarget{name: repo.Name, path: repoPath})
+		targets = append(targets, repoTarget{name: repo.Name, path: repoPath, branch: repo.Branch})
 	}
 	return targets
 }
@@ -250,13 +251,30 @@ func SearchHistoryResults(ctx context.Context, cfg *config.Config, wsDir, query 
 // args to git diff, and returns the output per repository in configuration
 // order. Use an empty repoFilter to include all configured repos that exist on
 // disk. git's exit status 1 (differences found) is not an error.
-func GitDiff(ctx context.Context, cfg *config.Config, wsDir string, repoFilter []string, gitArgs []string, jobs int) []GitDiffResult {
-	gitCmd := append([]string{"-c", "core.pager=cat", "diff"}, gitArgs...)
+//
+// With fromBase each repository is compared with the merge base of HEAD and
+// git.DefaultBase, so commits made since then are included. A repository whose
+// base cannot be resolved is reported with Error set.
+func GitDiff(ctx context.Context, cfg *config.Config, wsDir string, repoFilter []string, gitArgs []string, fromBase bool, jobs int) []GitDiffResult {
 	targets := repoTargets(cfg, wsDir, repoFilter)
 
 	return scanRepos(targets, jobs, func(t repoTarget) GitDiffResult {
 		result := GitDiffResult{Repo: t.name}
 		rctx, span := telemetry.StartRepo(ctx, t.name)
+		gitCmd := []string{"-c", "core.pager=cat", "diff"}
+		if fromBase {
+			base, err := git.DefaultBase(rctx, t.path, t.branch)
+			if err == nil && base == "" {
+				err = errors.New("no base branch: set branch in repos.yaml, or run 'git remote set-head origin --auto'")
+			}
+			if err != nil {
+				result.Error = err.Error()
+				span.EndRepo("failed", err)
+				return result
+			}
+			gitCmd = append(gitCmd, "--merge-base", base)
+		}
+		gitCmd = append(gitCmd, gitArgs...)
 		out, err := git.RunCombinedOutputOK(rctx, t.path, []int{1}, gitCmd...)
 		result.Output = string(out)
 		if err != nil {

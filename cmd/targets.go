@@ -30,7 +30,9 @@ func registerWorktreeFlag(cmd *cobra.Command, target *string, verb string) {
 // entry named "<repo>@<branch>" — the pair that identifies a worktree — whose
 // Path is the absolute directory git reports. The workspace directory is then
 // empty, since filepath.Join ignores it, and the repo filter is already
-// applied. The view is for selection only and must never be saved.
+// applied. Branch stays the one configured in repos.yaml, which is what the
+// base of the work is resolved from; the worktree's own branch is in the name.
+// The view is for selection only and must never be saved.
 //
 // Worktrees whose directory is gone (prunable) are left out: there is nothing
 // to run in, and 'xr worktree prune' is where they are dealt with.
@@ -69,7 +71,7 @@ func resolveTargets(ctx context.Context, cfg *config.Config, repoFilter []string
 			Path:   e.Path,
 			Type:   repo.Type,
 			Source: repo.Source,
-			Branch: e.Branch,
+			Branch: repo.Branch,
 			Tags:   repo.Tags,
 		})
 	}

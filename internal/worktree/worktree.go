@@ -978,31 +978,18 @@ func (m *Manager) pullRequestFinished(ctx context.Context, entries []Entry, stat
 	return finished, skipped, nil
 }
 
-// defaultBase is where --create starts a branch when --base is not given: the
-// branch configured in repos.yaml as origin has it (origin/<branch>), since a
-// local copy can be stale or missing, else that local branch; without a
-// configured branch, the branch origin/HEAD points to, else HEAD. These are
-// the same refs `xr worktree prune --merged` compares against.
+// defaultBase is where --create starts a branch when --base is not given:
+// git.DefaultBase, else HEAD. When the branch is on origin this is the ref
+// `xr worktree prune --merged` compares against.
 func defaultBase(ctx context.Context, dir string, repo config.Repository) (string, error) {
-	if repo.Branch != "" {
-		remote := "origin/" + repo.Branch
-		ok, err := git.RefExists(ctx, dir, "refs/remotes/"+remote)
-		if err != nil {
-			return "", fmt.Errorf("checking %s: %w", remote, err)
-		}
-		if ok {
-			return remote, nil
-		}
-		return repo.Branch, nil
-	}
-	ref, err := git.RemoteDefaultRef(ctx, dir, "")
+	base, err := git.DefaultBase(ctx, dir, repo.Branch)
 	if err != nil {
-		return "", fmt.Errorf("resolving origin/HEAD: %w", err)
+		return "", err
 	}
-	if ref != "" {
-		return strings.TrimPrefix(ref, "refs/remotes/"), nil
+	if base == "" {
+		return "HEAD", nil
 	}
-	return "HEAD", nil
+	return base, nil
 }
 
 func validateBranch(branch string) error {

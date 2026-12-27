@@ -161,3 +161,33 @@ func TestRemoteDefaultRef(t *testing.T) {
 		t.Errorf("RemoteDefaultRef without origin/HEAD = %q, want empty", got)
 	}
 }
+
+func TestDefaultBase(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not in PATH")
+	}
+	dir := setupTrackedRepo(t)
+	runGit(t, dir, "branch", "local-only")
+	runGit(t, dir, "remote", "set-head", "origin", "main")
+
+	check := func(branch, want string) {
+		t.Helper()
+		got, err := DefaultBase(t.Context(), dir, branch)
+		if err != nil {
+			t.Fatalf("DefaultBase(%q) error = %v", branch, err)
+		}
+		if got != want {
+			t.Errorf("DefaultBase(%q) = %q, want %q", branch, got, want)
+		}
+	}
+	check("main", "origin/main")
+	check("local-only", "local-only")
+	check("", "origin/main")
+
+	runGit(t, dir, "remote", "set-head", "origin", "--delete")
+	check("", "")
+
+	if _, err := DefaultBase(t.Context(), t.TempDir(), "main"); err == nil {
+		t.Error("DefaultBase outside a git repository must fail")
+	}
+}

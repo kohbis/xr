@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kohbis/xr/internal/config"
+	"github.com/kohbis/xr/internal/git"
 	"github.com/kohbis/xr/internal/output"
 	"github.com/kohbis/xr/internal/parallel"
 	"github.com/kohbis/xr/internal/telemetry"
@@ -181,6 +182,14 @@ func runRepo(ctx context.Context, repo config.Repository, wsDir string, args []s
 		printHeader(stdout, repo.Name)
 	}
 
+	// The base is offered, not required: a command that does not read it must
+	// still run where it cannot be resolved, such as outside a git repository.
+	// It is then set to empty, which also hides the value of an outer xr exec.
+	base, err := git.DefaultBase(ctx, dir, repo.Branch)
+	if err != nil {
+		base = ""
+	}
+
 	c := exec.Command(args[0], args[1:]...)
 	c.Dir = dir
 	c.Stdout = cmdOut
@@ -188,12 +197,13 @@ func runRepo(ctx context.Context, repo config.Repository, wsDir string, args []s
 	c.Env = append(os.Environ(),
 		"XR_REPO_NAME="+repo.Name,
 		"XR_REPO_PATH="+dir,
+		"XR_REPO_BASE="+base,
 	)
 	// The command's own spans nest under its process span.
 	pctx, end := telemetry.StartProcess(ctx, c)
 	c.Env = append(c.Env, telemetry.Environ(pctx)...)
 	start := time.Now()
-	err := c.Run()
+	err = c.Run()
 	took := time.Since(start)
 	run.Duration = &took
 	end(err)

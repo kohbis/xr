@@ -33,6 +33,31 @@ func RemoteDefaultRef(ctx context.Context, repoPath, branch string) (string, err
 	return strings.TrimSpace(string(out)), nil
 }
 
+// DefaultBase returns the ref that work in the repository at repoPath starts
+// from: the branch configured in repos.yaml as origin has it (origin/<branch>),
+// since a local copy can be stale or missing, else that local branch; without a
+// configured branch, the branch origin/HEAD points to. It returns "" when no
+// branch is configured and origin/HEAD is not set. The local branch is returned
+// without checking it, so that a misspelled one fails where it is used.
+func DefaultBase(ctx context.Context, repoPath, branch string) (string, error) {
+	if branch != "" {
+		remote := "origin/" + branch
+		ok, err := RefExists(ctx, repoPath, "refs/remotes/"+remote)
+		if err != nil {
+			return "", fmt.Errorf("checking %s: %w", remote, err)
+		}
+		if ok {
+			return remote, nil
+		}
+		return branch, nil
+	}
+	ref, err := RemoteDefaultRef(ctx, repoPath, "")
+	if err != nil {
+		return "", fmt.Errorf("resolving origin/HEAD: %w", err)
+	}
+	return strings.TrimPrefix(ref, "refs/remotes/"), nil
+}
+
 // BranchMerged reports whether the work on branch has landed in target, by any
 // of the usual ways a pull request is merged:
 //
