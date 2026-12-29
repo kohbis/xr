@@ -319,20 +319,22 @@ func scanStatus(matches int, err error, okStatus string) string {
 }
 
 func DiffFiles(ctx context.Context, file1, file2 RepoFile) (string, error) {
-	tmpDir := os.TempDir()
+	tmpDir, err := os.MkdirTemp("", "xr-diff-")
+	if err != nil {
+		return "", fmt.Errorf("create temp dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
 
-	f1Path := filepath.Join(tmpDir, "xr_diff_a_"+filepath.Base(file1.Path))
-	f2Path := filepath.Join(tmpDir, "xr_diff_b_"+filepath.Base(file2.Path))
+	f1Path := filepath.Join(tmpDir, "a_"+filepath.Base(file1.Path))
+	f2Path := filepath.Join(tmpDir, "b_"+filepath.Base(file2.Path))
 
 	if err := os.WriteFile(f1Path, []byte(file1.Content), 0600); err != nil {
-		return "", err
+		return "", fmt.Errorf("write %s: %w", f1Path, err)
 	}
-	defer func() { _ = os.Remove(f1Path) }()
 
 	if err := os.WriteFile(f2Path, []byte(file2.Content), 0600); err != nil {
-		return "", err
+		return "", fmt.Errorf("write %s: %w", f2Path, err)
 	}
-	defer func() { _ = os.Remove(f2Path) }()
 
 	cmd := exec.Command("diff", "-u",
 		fmt.Sprintf("--label=%s:%s", file1.Repo, file1.Path),
@@ -342,5 +344,12 @@ func DiffFiles(ctx context.Context, file1, file2 RepoFile) (string, error) {
 	out, err := cmd.Output() // diff returns exit code 1 when files differ
 	end(err)
 
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return string(out), nil
+		}
+		return "", fmt.Errorf("diff: %w", err)
+	}
 	return string(out), nil
 }

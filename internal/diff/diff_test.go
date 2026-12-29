@@ -1,10 +1,12 @@
 package diff
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kohbis/xr/internal/config"
@@ -406,6 +408,27 @@ func TestDiffFiles_DifferentContent(t *testing.T) {
 	if result == "" {
 		t.Error("DiffFiles() for different files should not be empty")
 	}
+}
+
+func TestDiffFiles_Concurrent(t *testing.T) {
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			f1 := RepoFile{Repo: "a", Path: "Makefile", Content: fmt.Sprintf("a%d\n", i)}
+			f2 := RepoFile{Repo: "b", Path: "Makefile", Content: fmt.Sprintf("b%d\n", i)}
+			out, err := DiffFiles(t.Context(), f1, f2)
+			if err != nil {
+				t.Errorf("goroutine %d: DiffFiles() error = %v", i, err)
+				return
+			}
+			if !strings.Contains(out, fmt.Sprintf("-a%d", i)) || !strings.Contains(out, fmt.Sprintf("+b%d", i)) {
+				t.Errorf("goroutine %d: DiffFiles() output missing -a%d/+b%d, got:\n%s", i, i, i, out)
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func TestGitDiff_RespectsRepoFilter(t *testing.T) {
