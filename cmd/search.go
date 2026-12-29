@@ -6,8 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kohbis/xr/internal/config"
-
 	"github.com/kohbis/xr/internal/exitcode"
 	"github.com/kohbis/xr/internal/output"
 	"github.com/kohbis/xr/internal/parallel"
@@ -89,12 +87,7 @@ Examples:
 			return errors.New("--rev needs a branch, a tag or a commit")
 		}
 
-		cfg, err := config.LoadCommand(rootCmd)
-		if err != nil {
-			return err
-		}
-		cfg = cfg.WithTags(searchTags)
-		cfg, wsDir, repoFilter, err := resolveTargets(cmd.Context(), cfg, searchRepo, searchWorktree)
+		cfg, wsDir, repoFilter, err := loadTargets(cmd.Context(), searchTags, searchRepo, searchWorktree)
 		if err != nil {
 			return err
 		}

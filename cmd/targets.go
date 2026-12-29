@@ -19,6 +19,19 @@ func registerWorktreeFlag(cmd *cobra.Command, target *string, verb string) {
 	cmd.Flags().StringVar(target, "worktree", "", verb+" in the worktrees whose branch matches this glob instead of the workspace checkouts")
 }
 
+// loadTargets loads the config, narrows it to the repositories carrying any
+// of tags, and resolves the directories the command runs in: the workspace,
+// or with worktreePattern the matching worktrees. See resolveTargets for what
+// the worktree view looks like.
+func loadTargets(ctx context.Context, tags, repoFilter []string, worktreePattern string) (*config.Config, string, []string, error) {
+	cfg, err := config.LoadCommand(rootCmd)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	cfg = cfg.WithTags(tags)
+	return resolveTargets(ctx, cfg, repoFilter, worktreePattern)
+}
+
 // resolveTargets decides which directories a cross-repository command runs
 // in. Without a worktree pattern it is the workspace: the config as loaded,
 // its workspace directory, and the --repo filter for the internal package to

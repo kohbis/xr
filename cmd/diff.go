@@ -115,12 +115,7 @@ func loadDiffWorkspace(ctx context.Context) (*config.Config, string, []string, e
 	if err := parallel.ValidateJobs(diffJobs); err != nil {
 		return nil, "", nil, err
 	}
-	cfg, err := config.LoadCommand(rootCmd)
-	if err != nil {
-		return nil, "", nil, err
-	}
-	cfg = cfg.WithTags(diffTags)
-	return resolveTargets(ctx, cfg, diffRepo, diffWorktree)
+	return loadTargets(ctx, diffTags, diffRepo, diffWorktree)
 }
 
 // scanRepoResult classifies one repository of a diff scan. okStatus is the
