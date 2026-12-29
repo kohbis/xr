@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strings"
 )
@@ -44,7 +43,7 @@ func CheckIgnore(ctx context.Context, repoPath string, path string) (bool, error
 	if err == nil {
 		return true, nil
 	}
-	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+	if exitedWith(err, 1) {
 		return false, nil
 	}
 	return false, err

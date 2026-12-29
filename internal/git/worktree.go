@@ -3,7 +3,6 @@ package git
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 )
 
@@ -142,7 +141,7 @@ func RefExists(ctx context.Context, repoPath, ref string) (bool, error) {
 		return true, nil
 	}
 	// rev-parse exits with 1 when the ref is missing.
-	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+	if exitedWith(err, 1) {
 		return false, nil
 	}
 	return false, err
