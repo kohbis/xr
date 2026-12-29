@@ -53,7 +53,7 @@ Examples:
 		}
 		if len(entries) == 0 {
 			if removeJSON {
-				return reportResult(cmd, "worktree remove", &wt.Result{}, true)
+				return ReportResult(cmd, "worktree remove", &wt.Result{}, true)
 			}
 			fmt.Printf("No worktrees match %q.\n", pattern)
 			return nil
@@ -67,39 +67,22 @@ Examples:
 		}
 
 		if !removeDryRun {
-			confirmed, err := confirmRemoval(cmd)
+			confirmed, err := interactive.ConfirmOrYes(cmd, "remove", "Proceed")
 			if err != nil {
 				return err
 			}
 			if !confirmed {
 				if removeJSON {
-					return reportResult(cmd, "worktree remove", &wt.Result{}, true)
+					return ReportResult(cmd, "worktree remove", &wt.Result{}, true)
 				}
 				fmt.Println("Aborted.")
 				return nil
 			}
 		}
 
-		result, err := m.Remove(cmd.Context(), entries, wt.RemoveOptions{Force: removeForce, DryRun: removeDryRun})
-		if err != nil {
-			return err
-		}
-		return reportResult(cmd, "worktree remove", result, removeJSON)
+		result := m.Remove(cmd.Context(), entries, wt.RemoveOptions{Force: removeForce, DryRun: removeDryRun})
+		return ReportResult(cmd, "worktree remove", result, removeJSON)
 	},
-}
-
-func confirmRemoval(cmd *cobra.Command) (bool, error) {
-	if interactive.Yes(cmd) {
-		return true, nil
-	}
-	shouldPrompt, err := interactive.ShouldPrompt(cmd)
-	if err != nil {
-		return false, err
-	}
-	if !shouldPrompt {
-		return false, fmt.Errorf("non-interactive remove requires --yes")
-	}
-	return interactive.Confirm("Proceed", true)
 }
 
 func init() {

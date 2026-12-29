@@ -136,7 +136,7 @@ When adding/changing commands that prompt users, provide explicit non-interactiv
 - `--yes` (global) opts into destructive or confirm-required actions
 - in non-interactive mode, commands should return clear errors instead of waiting for input
 
-Read the flags through `internal/interactive` (`ShouldPrompt` / `Yes`), not by inspecting the flag set in each command. Per-command prompt behavior is on that command's `--help`. Constraints that are easy to break while editing:
+Read the flags through `internal/interactive` (`ShouldPrompt` / `Yes`, or `ConfirmOrYes` for a plain confirmation), not by inspecting the flag set in each command. Per-command prompt behavior is on that command's `--help`. Constraints that are easy to break while editing:
 
 - `--jobs` above 1 cannot prompt: workers do not share stdin. Route concurrency through `internal/parallel` (below).
 - `xr init` stays interactive. The unattended bootstrap is `xr repo sync --clone-missing`.

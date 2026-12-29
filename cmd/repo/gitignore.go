@@ -23,7 +23,7 @@ rather than leaving .gitignore untouched.`,
 			return err
 		}
 
-		ignoreWorkspace, err := confirmIgnoreWorkspace(cmd, cfg.Workspace)
+		ignoreWorkspace, err := interactive.ConfirmOrYes(cmd, "gitignore", fmt.Sprintf("Add %s to .gitignore", cfg.Workspace))
 		if err != nil {
 			return err
 		}
@@ -34,24 +34,4 @@ rather than leaving .gitignore untouched.`,
 
 		return nil
 	},
-}
-
-// confirmIgnoreWorkspace reports whether the workspace directory should be
-// added to .gitignore.
-//
-// Reading stdin directly used to make a non-interactive run answer "no" by
-// hitting EOF, so a CI invocation silently did nothing. Without a prompt
-// available the command now says what it needs instead.
-func confirmIgnoreWorkspace(cmd *cobra.Command, workspace string) (bool, error) {
-	if interactive.Yes(cmd) {
-		return true, nil
-	}
-	shouldPrompt, err := interactive.ShouldPrompt(cmd)
-	if err != nil {
-		return false, err
-	}
-	if !shouldPrompt {
-		return false, fmt.Errorf("non-interactive gitignore requires --yes")
-	}
-	return interactive.Confirm(fmt.Sprintf("Add %s to .gitignore", workspace), true)
 }

@@ -61,7 +61,7 @@ If a repository with the same name or path already exists, an error is returned.
 				if !shouldPrompt {
 					return fmt.Errorf("missing required value(s): name (argument; could not infer from --source)")
 				}
-				name = promptRequired(reader, "Repository name", "")
+				name = promptRequired(reader, "Repository name")
 			}
 		}
 
@@ -72,7 +72,7 @@ If a repository with the same name or path already exists, an error is returned.
 			addPath = promptOptional(reader, "Path within workspace", name)
 		}
 		if strings.TrimSpace(addType) == "" && shouldPrompt {
-			addType = promptRepoTypeInteractive(reader)
+			addType = promptRepoTypeInteractive()
 		}
 		if strings.TrimSpace(addBranch) == "" && shouldPrompt {
 			addBranch = promptOptional(reader, "Branch (optional)", "")
@@ -128,8 +128,8 @@ If a repository with the same name or path already exists, an error is returned.
 	},
 }
 
-func promptRepoTypeInteractive(reader *bufio.Reader) string {
-	i, err := promptSelect(reader, "Type", []string{"auto", "symlink", "clone"}, 10, false)
+func promptRepoTypeInteractive() string {
+	i, err := interactive.Select("Type", []string{"auto", "symlink", "clone"}, 10, false)
 	if err != nil {
 		return ""
 	}

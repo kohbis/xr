@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"os"
+	"strings"
 
 	"github.com/kohbis/xr/internal/exitcode"
 	"github.com/kohbis/xr/internal/output"
@@ -9,10 +10,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func printOutcomes(result *wt.Result) {
+func printOutcomes(kind string, result *wt.Result) {
 	p := output.NewSyncPrinter(os.Stdout, os.Stderr)
 	for _, o := range result.Outcomes {
-		p.Header(o.Repo, "worktree")
+		p.Header(o.Repo, kind)
 		switch o.Status {
 		case wt.StatusCreated:
 			if o.Detail != "" {
@@ -25,6 +26,8 @@ func printOutcomes(result *wt.Result) {
 				msg += ", deleted branch " + o.Branch
 			}
 			p.OK(msg)
+		case wt.StatusDeleted:
+			p.OK("deleted branch " + o.Branch)
 		case wt.StatusPruned:
 			msg := "pruned stale worktree entries"
 			if o.Detail != "" {
@@ -73,18 +76,20 @@ func jsonResult(command string, result *wt.Result) output.CommandResult {
 	}
 }
 
-// reportResult prints a result in the requested format. Per-repository
+// ReportResult prints a result in the requested format. Per-repository
 // failures are reported in the output rather than as a command error, matching
 // 'xr repo sync', and like it the command then exits non-zero so the exit
-// status alone can gate a pipeline.
-func reportResult(cmd *cobra.Command, command string, result *wt.Result, asJSON bool) error {
+// status alone can gate a pipeline. command is the full command name, such as
+// "worktree prune"; 'xr branch prune' reports through it too.
+func ReportResult(cmd *cobra.Command, command string, result *wt.Result, asJSON bool) error {
 	changed, skipped, failed := result.Counts()
 	if asJSON {
 		if err := output.PrintJSON(jsonResult(command, result)); err != nil {
 			return err
 		}
 	} else {
-		printOutcomes(result)
+		kind, _, _ := strings.Cut(command, " ")
+		printOutcomes(kind, result)
 		output.PrintActionSummary(changedLabel(command), changed, skipped, failed)
 	}
 	return exitcode.FailedIf(cmd, failed)
@@ -98,6 +103,8 @@ func changedLabel(command string) string {
 		return "removed"
 	case "worktree prune":
 		return "pruned"
+	case "branch prune":
+		return "deleted"
 	default:
 		return "done"
 	}

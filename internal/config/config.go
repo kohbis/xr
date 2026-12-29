@@ -188,6 +188,18 @@ func (r *Repository) IsClone() bool {
 	return r.Type == RepoTypeClone
 }
 
+// ExpandTilde resolves a leading ~/ against the user's home directory,
+// leaving every other path unchanged.
+func ExpandTilde(path string) string {
+	if strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err == nil {
+			return filepath.Join(home, path[2:])
+		}
+	}
+	return path
+}
+
 func Save(path string, cfg *Config) error {
 	data, err := yaml.Marshal(cfg)
 	if err != nil {

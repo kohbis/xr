@@ -138,7 +138,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 			if proceedAllDirty {
 				return true, nil
 			}
-			choice, err := promptSelect(nil, fmt.Sprintf("%s: %s", repo.Name, reason), []string{"Skip", "Proceed", "Proceed all"}, 10, false)
+			choice, err := interactive.Select(fmt.Sprintf("%s: %s", repo.Name, reason), []string{"Skip", "Proceed", "Proceed all"}, 10, false)
 			if err != nil {
 				return false, err
 			}
@@ -158,7 +158,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 	if shouldPrompt && !yesFlag && !syncDryRun {
 		opts.ConfirmCheckout = func(repo config.Repository, fromBranch, toBranch string) (bool, error) {
 			label := fmt.Sprintf("%s: switch %q → %q", repo.Name, fromBranch, toBranch)
-			return promptConfirm(label, true)
+			return interactive.Confirm(label, true)
 		}
 	}
 

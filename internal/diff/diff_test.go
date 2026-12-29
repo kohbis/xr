@@ -129,10 +129,7 @@ func TestSearchPattern_SkipsGitDirAndIgnoredFiles(t *testing.T) {
 		t.Errorf("matches = %+v, want only main.go", result[0].Matches)
 	}
 
-	comparisons, _, err := CompareFile(t.Context(), cfg, reposDir, "out.txt", nil, 1)
-	if err != nil {
-		t.Fatalf("CompareFile() error = %v", err)
-	}
+	comparisons, _ := CompareFile(t.Context(), cfg, reposDir, "out.txt", nil, 1)
 	if len(comparisons) != 0 {
 		t.Errorf("CompareFile found ignored file: %+v", comparisons)
 	}
@@ -222,10 +219,7 @@ func TestCompareFile_TwoReposWithSameFile(t *testing.T) {
 		},
 	}
 
-	comparisons, timings, err := CompareFile(t.Context(), cfg, reposDir, "Makefile", nil, 1)
-	if err != nil {
-		t.Fatalf("CompareFile() error = %v", err)
-	}
+	comparisons, timings := CompareFile(t.Context(), cfg, reposDir, "Makefile", nil, 1)
 	if len(timings) != 2 || timings[0].Repo != "repo-a" || timings[1].Repo != "repo-b" {
 		t.Errorf("timings = %+v, want one per repository in configuration order", timings)
 	}
@@ -256,10 +250,7 @@ func TestCompareFile_SingleRepoNoComparison(t *testing.T) {
 		},
 	}
 
-	comparisons, _, err := CompareFile(t.Context(), cfg, reposDir, "file.txt", nil, 1)
-	if err != nil {
-		t.Fatalf("CompareFile() error = %v", err)
-	}
+	comparisons, _ := CompareFile(t.Context(), cfg, reposDir, "file.txt", nil, 1)
 
 	if len(comparisons) != 0 {
 		t.Errorf("got %d comparisons, want 0 (need >= 2 repos for comparison)", len(comparisons))
@@ -289,10 +280,7 @@ func TestCompareFile_NestedFiles(t *testing.T) {
 		},
 	}
 
-	comparisons, _, err := CompareFile(t.Context(), cfg, reposDir, "app.conf", nil, 1)
-	if err != nil {
-		t.Fatalf("CompareFile() error = %v", err)
-	}
+	comparisons, _ := CompareFile(t.Context(), cfg, reposDir, "app.conf", nil, 1)
 
 	if len(comparisons) != 1 {
 		t.Fatalf("got %d comparisons, want 1", len(comparisons))
@@ -320,10 +308,7 @@ func TestCompareFile_FileNotFound(t *testing.T) {
 		},
 	}
 
-	comparisons, _, err := CompareFile(t.Context(), cfg, reposDir, "nonexistent.txt", nil, 1)
-	if err != nil {
-		t.Fatalf("CompareFile() error = %v", err)
-	}
+	comparisons, _ := CompareFile(t.Context(), cfg, reposDir, "nonexistent.txt", nil, 1)
 	if len(comparisons) != 0 {
 		t.Errorf("got %d comparisons, want 0", len(comparisons))
 	}
@@ -541,10 +526,7 @@ func TestSearchHistoryResults_ReportsErrorForNonGitDir(t *testing.T) {
 		Workspace:    "./repos",
 		Repositories: []config.Repository{{Name: "plain", Path: "plain", Type: config.RepoTypeClone}},
 	}
-	results, err := SearchHistoryResults(t.Context(), cfg, reposDir, "fix", nil, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	results := SearchHistoryResults(t.Context(), cfg, reposDir, "fix", nil, 1)
 	if len(results) != 1 || results[0].Error == "" || len(results[0].Lines) != 0 {
 		t.Fatalf("expected an error result with no lines, got %+v", results)
 	}
@@ -613,10 +595,7 @@ func TestJobsDoNotChangeResults(t *testing.T) {
 			return strings.Join(lines, "\n")
 		},
 		"file": func(jobs int) string {
-			comparisons, _, err := CompareFile(t.Context(), cfg, reposDir, "config.txt", nil, jobs)
-			if err != nil {
-				t.Fatalf("CompareFile(jobs=%d) error = %v", jobs, err)
-			}
+			comparisons, _ := CompareFile(t.Context(), cfg, reposDir, "config.txt", nil, jobs)
 			var lines []string
 			for _, c := range comparisons {
 				for _, f := range c.Repos {
@@ -626,10 +605,7 @@ func TestJobsDoNotChangeResults(t *testing.T) {
 			return strings.Join(lines, "\n")
 		},
 		"history": func(jobs int) string {
-			results, err := SearchHistoryResults(t.Context(), cfg, reposDir, "fix", nil, jobs)
-			if err != nil {
-				t.Fatalf("SearchHistoryResults(jobs=%d) error = %v", jobs, err)
-			}
+			results := SearchHistoryResults(t.Context(), cfg, reposDir, "fix", nil, jobs)
 			var lines []string
 			for _, r := range results {
 				lines = append(lines, r.Repo+":"+strings.Join(r.Lines, ","))

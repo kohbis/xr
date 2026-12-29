@@ -657,14 +657,14 @@ type RemoveOptions struct {
 
 // Remove deletes the given worktrees. Unless opts.Force is set, git refuses to
 // remove a worktree with uncommitted changes.
-func (m *Manager) Remove(ctx context.Context, entries []Entry, opts RemoveOptions) (*Result, error) {
+func (m *Manager) Remove(ctx context.Context, entries []Entry, opts RemoveOptions) *Result {
 	dirByRepo := m.repoDirs(m.Config.Repositories)
 
 	result := &Result{}
 	for _, entry := range entries {
 		result.Outcomes = append(result.Outcomes, timed(ctx, entry.Repo, func(ctx context.Context) Outcome { return m.removeOne(ctx, entry, dirByRepo, opts) }))
 	}
-	return result, nil
+	return result
 }
 
 func (m *Manager) removeOne(ctx context.Context, entry Entry, dirByRepo map[string]string, opts RemoveOptions) Outcome {
@@ -740,12 +740,12 @@ func (m *Manager) DeleteBranches(ctx context.Context, entries []Entry, dryRun bo
 
 // Prune drops administrative entries for worktrees whose directory has been
 // deleted outside of git.
-func (m *Manager) Prune(ctx context.Context, repos []config.Repository, dryRun bool) (*Result, error) {
+func (m *Manager) Prune(ctx context.Context, repos []config.Repository, dryRun bool) *Result {
 	result := &Result{}
 	for _, repo := range repos {
 		result.Outcomes = append(result.Outcomes, timed(ctx, repo.Name, func(ctx context.Context) Outcome { return m.pruneOne(ctx, repo, dryRun) }))
 	}
-	return result, nil
+	return result
 }
 
 func (m *Manager) pruneOne(ctx context.Context, repo config.Repository, dryRun bool) Outcome {

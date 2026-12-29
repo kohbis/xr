@@ -278,7 +278,7 @@ func inspectRepo(ctx context.Context, repo config.Repository, path string, info 
 			issue("cannot read symlink: "+err.Error(), "")
 			return issues
 		}
-		if !sameSymlinkTarget(path, target, expandTilde(repo.Source)) {
+		if !sameSymlinkTarget(path, target, config.ExpandTilde(repo.Source)) {
 			issue(fmt.Sprintf("links to %s, source is %s", target, repo.Source), "fix the link, or update source in repos.yaml")
 		}
 		if _, err := os.Stat(path); err != nil {
@@ -348,16 +348,6 @@ func normalizeRemote(url string) string {
 	url = strings.TrimSuffix(url, "/")
 	url = strings.TrimSuffix(url, ".git")
 	return url
-}
-
-func expandTilde(path string) string {
-	if strings.HasPrefix(path, "~/") {
-		home, err := os.UserHomeDir()
-		if err == nil {
-			return filepath.Join(home, path[2:])
-		}
-	}
-	return path
 }
 
 // joinLimit lists at most n names, so a wholly unmaterialized workspace does

@@ -3,6 +3,7 @@ package worktree
 import (
 	"fmt"
 
+	"github.com/kohbis/xr/internal/interactive"
 	wt "github.com/kohbis/xr/internal/worktree"
 	"github.com/spf13/cobra"
 )
@@ -116,13 +117,13 @@ Examples:
 					}
 				}
 				if !pruneDryRun {
-					confirmed, err := confirmRemoval(cmd)
+					confirmed, err := interactive.ConfirmOrYes(cmd, "remove", "Proceed")
 					if err != nil {
 						return err
 					}
 					if !confirmed {
 						if pruneJSON {
-							return reportResult(cmd, "worktree prune", combined, true)
+							return ReportResult(cmd, "worktree prune", combined, true)
 						}
 						fmt.Println("Aborted.")
 						return nil
@@ -132,21 +133,15 @@ Examples:
 				for _, c := range candidates {
 					finished = append(finished, c.Entry)
 				}
-				result, err := m.Remove(cmd.Context(), finished, wt.RemoveOptions{DryRun: pruneDryRun, DeleteBranch: pruneDeleteBranch})
-				if err != nil {
-					return err
-				}
+				result := m.Remove(cmd.Context(), finished, wt.RemoveOptions{DryRun: pruneDryRun, DeleteBranch: pruneDeleteBranch})
 				combined.Outcomes = append(combined.Outcomes, result.Outcomes...)
 			}
 		}
 
-		result, err := m.Prune(cmd.Context(), repos, pruneDryRun)
-		if err != nil {
-			return err
-		}
+		result := m.Prune(cmd.Context(), repos, pruneDryRun)
 		combined.Outcomes = append(combined.Outcomes, result.Outcomes...)
 
-		return reportResult(cmd, "worktree prune", combined, pruneJSON)
+		return ReportResult(cmd, "worktree prune", combined, pruneJSON)
 	},
 }
 
