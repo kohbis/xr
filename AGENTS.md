@@ -173,12 +173,17 @@ noise in the history, and a session link is an internal reference that does not
 belong in a public repository. Authorship belongs in a `Co-Authored-By` trailer,
 so a pull request description does not need to repeat it.
 
+### Documentation
+
+`--help` is the canonical reference for flags and per-command behavior; `README.md` and `SKILL.md` point to it rather than restating it. A few behaviors are documented in more than one place — tracing in `README.md`, `SKILL.md` and the root `--help` Environment section, and the task/prune workflow in all three — so a change to one of them updates every copy in the same pull request. `SKILL.md` is embedded into the binary (`//go:embed` in `main.go`), so it ships with the release it describes.
+
 ## Dependencies
 
-Minimal by design. Three direct dependencies:
+Minimal by design. Four direct dependencies:
 - `github.com/spf13/cobra` — CLI framework
+- `github.com/spf13/pflag` — flag-set introspection for shell completion, used only by `internal/shellcomp`
 - `gopkg.in/yaml.v3` — YAML parsing
-- `github.com/charmbracelet/huh` — TTY select, multi-select and confirm prompts, used only by `internal/interactive` (`xr repo add`, `xr repo remove`, `xr repo import`, `xr repo sync`, `xr repo gitignore`, `xr worktree add/remove`). It replaced `promptui`, which is no longer maintained and had no multi-select
+- `github.com/charmbracelet/huh` — TTY select, multi-select and confirm prompts, used only by `internal/interactive` (`xr repo add`, `xr repo remove`, `xr repo import`, `xr repo sync`, `xr repo gitignore`, `xr worktree add/remove/prune`, `xr branch prune`). It replaced `promptui`, which is no longer maintained and had no multi-select
 
 Do not add new dependencies without strong justification. Prefer standard library.
 
@@ -195,6 +200,8 @@ git push origin v1.2.3
 # or use:
 make release V=1.2.3  # tags and pushes in one step
 ```
+
+`make release-dry-run` runs `goreleaser release --snapshot --clean` to verify the GoReleaser config locally without tagging or publishing.
 
 The release workflow publishes:
 - GitHub Release with archives and checksums
