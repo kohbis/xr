@@ -9,6 +9,26 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func TestExpandTilde(t *testing.T) {
+	result := ExpandTilde("~/projects/repo")
+	if result == "~/projects/repo" {
+		t.Error("ExpandTilde did not expand ~/")
+	}
+	if len(result) == 0 {
+		t.Error("ExpandTilde returned empty string")
+	}
+
+	plain := "/absolute/path"
+	if got := ExpandTilde(plain); got != plain {
+		t.Errorf("ExpandTilde(%q) = %q, want unchanged", plain, got)
+	}
+
+	relative := "relative/path"
+	if got := ExpandTilde(relative); got != relative {
+		t.Errorf("ExpandTilde(%q) = %q, want unchanged", relative, got)
+	}
+}
+
 func TestLoad_ValidConfig(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "repos.yaml")

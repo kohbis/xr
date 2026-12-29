@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 
-	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/exitcode"
 	"github.com/kohbis/xr/internal/output"
 	"github.com/kohbis/xr/internal/parallel"
@@ -72,12 +71,7 @@ Examples:
 			return err
 		}
 
-		cfg, err := config.LoadCommand(rootCmd)
-		if err != nil {
-			return err
-		}
-		cfg = cfg.WithTags(execTags)
-		cfg, wsDir, repoFilter, err := resolveTargets(cmd.Context(), cfg, execRepo, execWorktree)
+		cfg, wsDir, repoFilter, err := loadTargets(cmd.Context(), execTags, execRepo, execWorktree)
 		if err != nil {
 			return err
 		}

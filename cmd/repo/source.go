@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/kohbis/xr/internal/interactive"
 )
 
 // Clone protocols accepted by --protocol.
@@ -104,13 +106,13 @@ func checkProtocol(source, protocol string) error {
 }
 
 func promptSourceInteractive(reader *bufio.Reader, protocol string) string {
-	kind, err := promptSelect(reader, "Source kind", []string{"GitHub (URL or org/repo)", "Local path"}, 10, false)
+	kind, err := interactive.Select("Source kind", []string{"GitHub (URL or org/repo)", "Local path"}, 10, false)
 	if err != nil {
 		return ""
 	}
 	switch kind {
 	case 0:
-		v := promptRequired(reader, "GitHub repo (URL or org/repo)", "")
+		v := promptRequired(reader, "GitHub repo (URL or org/repo)")
 		v = strings.TrimSpace(v)
 		// Allow URL forms (HTTPS/SSH) as-is.
 		if strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://") || strings.Contains(v, "://") || strings.Contains(v, "@") {
@@ -123,20 +125,20 @@ func promptSourceInteractive(reader *bufio.Reader, protocol string) string {
 			orgRepo := strings.TrimSuffix(v, ".git")
 			proto := protocol
 			if proto == "" {
-				proto = promptGitHubProtocol(reader)
+				proto = promptGitHubProtocol()
 			}
 			return formatGitHubSource(proto, orgRepo)
 		}
 		return v
 	case 1:
-		return promptRequired(reader, "Local path", "")
+		return promptRequired(reader, "Local path")
 	default:
-		return promptRequired(reader, "Source URL or local path", "")
+		return promptRequired(reader, "Source URL or local path")
 	}
 }
 
-func promptGitHubProtocol(reader *bufio.Reader) string {
-	i, err := promptSelect(reader, "Protocol", []string{"SSH", "HTTPS"}, 10, false)
+func promptGitHubProtocol() string {
+	i, err := interactive.Select("Protocol", []string{"SSH", "HTTPS"}, 10, false)
 	if err != nil {
 		return "https"
 	}

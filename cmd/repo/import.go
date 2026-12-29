@@ -274,7 +274,7 @@ func chooseRepos(candidates []config.Repository) ([]config.Repository, error) {
 	for _, r := range candidates {
 		names = append(names, r.Name)
 	}
-	selected, err := promptMultiSelect("Select repos to import", names, 15)
+	selected, err := interactive.MultiSelect("Select repos to import", names, 15)
 	if err != nil {
 		return nil, err
 	}

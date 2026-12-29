@@ -3,7 +3,6 @@ package git
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 )
 
@@ -25,7 +24,7 @@ func RemoteDefaultRef(ctx context.Context, repoPath, branch string) (string, err
 	out, err := RunOutputOK(ctx, repoPath, []int{1}, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
 	if err != nil {
 		// symbolic-ref --quiet exits with 1 when origin/HEAD is not set.
-		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+		if exitedWith(err, 1) {
 			return "", nil
 		}
 		return "", err
@@ -119,7 +118,7 @@ func isAncestor(ctx context.Context, repoPath, commit, target string) (bool, err
 	if err == nil {
 		return true, nil
 	}
-	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+	if exitedWith(err, 1) {
 		return false, nil
 	}
 	return false, fmt.Errorf("merge-base --is-ancestor: %w", err)
@@ -151,7 +150,7 @@ func onFirstParentLine(ctx context.Context, repoPath, commit, target string) (bo
 func squashMerged(ctx context.Context, repoPath, branchRef, target string) (bool, error) {
 	out, err := RunOutputOK(ctx, repoPath, []int{1}, "merge-base", target, branchRef)
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+		if exitedWith(err, 1) {
 			return false, nil // unrelated histories
 		}
 		return false, fmt.Errorf("merge-base: %w", err)

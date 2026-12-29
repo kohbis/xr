@@ -1,6 +1,7 @@
 package interactive
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -42,4 +43,21 @@ func ShouldPrompt(cmd *cobra.Command) (bool, error) {
 		return false, nil
 	}
 	return stdinIsTTY()
+}
+
+// ConfirmOrYes asks label before a change, defaulting to No. --yes answers it;
+// without a prompt available it is an error naming action, so an unattended run
+// never waits for input or silently does nothing.
+func ConfirmOrYes(cmd *cobra.Command, action, label string) (bool, error) {
+	if Yes(cmd) {
+		return true, nil
+	}
+	shouldPrompt, err := ShouldPrompt(cmd)
+	if err != nil {
+		return false, err
+	}
+	if !shouldPrompt {
+		return false, fmt.Errorf("non-interactive %s requires --yes", action)
+	}
+	return Confirm(label, true)
 }

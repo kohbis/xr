@@ -24,8 +24,7 @@ type Blob struct {
 func ListBlobs(ctx context.Context, repoPath, rev string) ([]Blob, error) {
 	out, err := RunOutputOK(ctx, repoPath, []int{1}, "rev-parse", "--verify", "--quiet", "--end-of-options", rev+"^{commit}")
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		if exitedWith(err, 1) {
 			return nil, fmt.Errorf("no commit named %q", rev)
 		}
 		return nil, fmt.Errorf("resolving %q: %w", rev, withStderr(err))

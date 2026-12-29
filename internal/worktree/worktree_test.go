@@ -298,10 +298,7 @@ func TestAddListRemove(t *testing.T) {
 		t.Errorf("len(List(\"bugfix*\")) = %d, want 0", len(none))
 	}
 
-	removeResult, err := m.Remove(t.Context(), entries, RemoveOptions{})
-	if err != nil {
-		t.Fatalf("Remove() error = %v", err)
-	}
+	removeResult := m.Remove(t.Context(), entries, RemoveOptions{})
 	if removeResult.Outcomes[0].Duration == nil {
 		t.Error("Remove() outcome has no duration although git ran")
 	}
@@ -346,10 +343,7 @@ func TestRemove_DeleteBranch(t *testing.T) {
 	}
 	entry := addEntry(t, m, repo, "feat-merged")
 
-	result, err := m.Remove(t.Context(), []Entry{entry}, RemoveOptions{DeleteBranch: true})
-	if err != nil {
-		t.Fatalf("Remove() error = %v", err)
-	}
+	result := m.Remove(t.Context(), []Entry{entry}, RemoveOptions{DeleteBranch: true})
 	got := result.Outcomes[0]
 	if got.Status != StatusRemoved || !got.BranchDeleted {
 		t.Fatalf("Remove() outcome = %+v, want removed with the branch deleted", got)
@@ -377,10 +371,7 @@ func TestRemove_DeleteBranchKeepsMovedBranch(t *testing.T) {
 	runGit(t, entry.Path, "add", "later.txt")
 	runGit(t, entry.Path, "commit", "-m", "later", "--no-gpg-sign")
 
-	result, err := m.Remove(t.Context(), []Entry{entry}, RemoveOptions{DeleteBranch: true})
-	if err != nil {
-		t.Fatalf("Remove() error = %v", err)
-	}
+	result := m.Remove(t.Context(), []Entry{entry}, RemoveOptions{DeleteBranch: true})
 	got := result.Outcomes[0]
 	if got.Status != StatusFailed || got.BranchDeleted {
 		t.Fatalf("Remove() outcome = %+v, want failed with the branch kept", got)
@@ -401,10 +392,7 @@ func TestRemove_DeleteBranchDryRun(t *testing.T) {
 	}
 	entry := addEntry(t, m, repo, "feat-merged")
 
-	result, err := m.Remove(t.Context(), []Entry{entry}, RemoveOptions{DeleteBranch: true, DryRun: true})
-	if err != nil {
-		t.Fatalf("Remove() error = %v", err)
-	}
+	result := m.Remove(t.Context(), []Entry{entry}, RemoveOptions{DeleteBranch: true, DryRun: true})
 	if got := result.Outcomes[0]; got.Status != StatusPreview || got.BranchDeleted {
 		t.Fatalf("Remove() outcome = %+v, want a preview", got)
 	}
@@ -505,10 +493,7 @@ func TestPrune(t *testing.T) {
 	}
 
 	// A dry run reports the stale entry without dropping it.
-	preview, err := m.Prune(t.Context(), repos, true)
-	if err != nil {
-		t.Fatalf("Prune(dry-run) error = %v", err)
-	}
+	preview := m.Prune(t.Context(), repos, true)
 	if got := preview.Outcomes[0]; got.Status != StatusPreview {
 		t.Fatalf("Prune(dry-run) outcome = %+v, want status %q", got, StatusPreview)
 	}
@@ -516,10 +501,7 @@ func TestPrune(t *testing.T) {
 		t.Fatalf("dry run pruned the entry: entries = %v, err = %v", entries, err)
 	}
 
-	result, err := m.Prune(t.Context(), repos, false)
-	if err != nil {
-		t.Fatalf("Prune() error = %v", err)
-	}
+	result := m.Prune(t.Context(), repos, false)
 	if got := result.Outcomes[0]; got.Status != StatusPruned {
 		t.Fatalf("Prune() outcome = %+v, want status %q", got, StatusPruned)
 	}
@@ -533,10 +515,7 @@ func TestPrune(t *testing.T) {
 	}
 
 	// Nothing left to prune must not be reported as a change.
-	again, err := m.Prune(t.Context(), repos, false)
-	if err != nil {
-		t.Fatalf("Prune() second call error = %v", err)
-	}
+	again := m.Prune(t.Context(), repos, false)
 	if got := again.Outcomes[0]; got.Status != StatusSkipped {
 		t.Errorf("Prune() with nothing stale outcome = %+v, want status %q", got, StatusSkipped)
 	}

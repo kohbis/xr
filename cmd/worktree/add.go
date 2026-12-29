@@ -64,7 +64,7 @@ Examples:
 		}
 		if len(repos) == 0 {
 			if addJSON {
-				return reportResult(cmd, "worktree add", &wt.Result{}, true)
+				return ReportResult(cmd, "worktree add", &wt.Result{}, true)
 			}
 			fmt.Println("No repositories selected.")
 			return nil
@@ -78,7 +78,7 @@ Examples:
 		if err != nil {
 			return err
 		}
-		return reportResult(cmd, "worktree add", result, addJSON)
+		return ReportResult(cmd, "worktree add", result, addJSON)
 	},
 }
 

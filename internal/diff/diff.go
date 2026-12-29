@@ -111,7 +111,7 @@ func scanRepos[T any](targets []repoTarget, jobs int, fn func(repoTarget) T) []T
 
 // CompareFile finds fileName in each repository and returns the comparison
 // along with how long each scanned repository took, in configuration order.
-func CompareFile(ctx context.Context, cfg *config.Config, wsDir, fileName string, repoFilter []string, jobs int) ([]FileComparison, []RepoTiming, error) {
+func CompareFile(ctx context.Context, cfg *config.Config, wsDir, fileName string, repoFilter []string, jobs int) ([]FileComparison, []RepoTiming) {
 	targets := repoTargets(cfg, wsDir, repoFilter)
 
 	type scan struct {
@@ -142,7 +142,7 @@ func CompareFile(ctx context.Context, cfg *config.Config, wsDir, fileName string
 		})
 	}
 
-	return comparisons, timings, nil
+	return comparisons, timings
 }
 
 // compareRepo returns the copies of fileName found in one repository.
@@ -223,7 +223,7 @@ func SearchPattern(ctx context.Context, cfg *config.Config, wsDir, pattern strin
 	return results, nil
 }
 
-func SearchHistoryResults(ctx context.Context, cfg *config.Config, wsDir, query string, repoFilter []string, jobs int) ([]HistoryResult, error) {
+func SearchHistoryResults(ctx context.Context, cfg *config.Config, wsDir, query string, repoFilter []string, jobs int) []HistoryResult {
 	targets := repoTargets(cfg, wsDir, repoFilter)
 
 	results := scanRepos(targets, jobs, func(t repoTarget) HistoryResult {
@@ -252,7 +252,7 @@ func SearchHistoryResults(ctx context.Context, cfg *config.Config, wsDir, query 
 		return HistoryResult{Repo: t.name, Lines: lines, Duration: took}
 	})
 
-	return results, nil
+	return results
 }
 
 // GitDiff runs git diff in each repository workspace directory, forwarding

@@ -1,4 +1,4 @@
-package repo
+package interactive
 
 import (
 	"os"
@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newRootWithGlobalFlags builds the command tree confirmIgnoreWorkspace reads
+// newRootWithGlobalFlags builds the command tree ConfirmOrYes reads
 // its flags from: --non-interactive and --yes live on the root command.
 func newRootWithGlobalFlags(t *testing.T, nonInteractive, yes bool) *cobra.Command {
 	t.Helper()
@@ -30,34 +30,34 @@ func newRootWithGlobalFlags(t *testing.T, nonInteractive, yes bool) *cobra.Comma
 	return child
 }
 
-func TestConfirmIgnoreWorkspace_YesApplies(t *testing.T) {
+func TestConfirmOrYes_YesApplies(t *testing.T) {
 	cmd := newRootWithGlobalFlags(t, true, true)
 
-	ignore, err := confirmIgnoreWorkspace(cmd, "./repos")
+	confirmed, err := ConfirmOrYes(cmd, "gitignore", "Proceed")
 	if err != nil {
-		t.Fatalf("confirmIgnoreWorkspace() error = %v", err)
+		t.Fatalf("ConfirmOrYes() error = %v", err)
 	}
-	if !ignore {
-		t.Error("--yes should add the workspace entry without prompting")
+	if !confirmed {
+		t.Error("--yes should confirm without prompting")
 	}
 }
 
-func TestConfirmIgnoreWorkspace_NonInteractiveRequiresYes(t *testing.T) {
+func TestConfirmOrYes_NonInteractiveRequiresYes(t *testing.T) {
 	cmd := newRootWithGlobalFlags(t, true, false)
 
-	_, err := confirmIgnoreWorkspace(cmd, "./repos")
+	_, err := ConfirmOrYes(cmd, "gitignore", "Proceed")
 	if err == nil {
 		t.Fatal("expected an error when prompting is impossible and --yes is absent")
 	}
-	if !strings.Contains(err.Error(), "--yes") {
-		t.Errorf("error should name the flag to pass, got %q", err)
+	if want := "non-interactive gitignore requires --yes"; err.Error() != want {
+		t.Errorf("ConfirmOrYes() error = %q, want %q", err, want)
 	}
 }
 
 // Without a terminal on stdin — a CI run with stdin redirected — the command
 // must fail rather than read EOF and quietly decide "no", which is what
 // reading stdin directly used to do.
-func TestConfirmIgnoreWorkspace_NoTTYFailsInsteadOfAnsweringNo(t *testing.T) {
+func TestConfirmOrYes_NoTTYFailsInsteadOfAnsweringNo(t *testing.T) {
 	// A regular file is not a character device, so the TTY check sees no
 	// terminal. go test leaves stdin on /dev/null, which would look like one.
 	f, err := os.CreateTemp(t.TempDir(), "stdin")
@@ -71,7 +71,7 @@ func TestConfirmIgnoreWorkspace_NoTTYFailsInsteadOfAnsweringNo(t *testing.T) {
 
 	cmd := newRootWithGlobalFlags(t, false, false)
 
-	if _, err := confirmIgnoreWorkspace(cmd, "./repos"); err == nil {
+	if _, err := ConfirmOrYes(cmd, "gitignore", "Proceed"); err == nil {
 		t.Fatal("expected an error when stdin is not a terminal and --yes is absent")
 	} else if !strings.Contains(err.Error(), "--yes") {
 		t.Errorf("error should name the flag to pass, got %q", err)

@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -9,6 +10,12 @@ import (
 
 	"github.com/kohbis/xr/internal/telemetry"
 )
+
+// exitedWith reports whether err is an *exec.ExitError with exit code code.
+func exitedWith(err error, code int) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == code
+}
 
 func Run(ctx context.Context, dir string, args ...string) error {
 	return RunOK(ctx, dir, nil, args...)

@@ -2,8 +2,6 @@ package git
 
 import (
 	"context"
-	"fmt"
-	"os"
 	"strings"
 )
 
@@ -39,19 +37,7 @@ type worktreeFlags struct {
 }
 
 func Inspect(ctx context.Context, repoPath string) (*Snapshot, error) {
-	if _, err := os.Stat(repoPath); err != nil {
-		return nil, err
-	}
-
-	isWorktree, err := isGitWorktree(ctx, repoPath)
-	if err != nil {
-		return nil, err
-	}
-	if !isWorktree {
-		return nil, fmt.Errorf("not a git worktree")
-	}
-
-	currentBranch, err := gitCurrentBranch(ctx, repoPath)
+	currentBranch, err := CurrentBranch(ctx, repoPath)
 	if err != nil {
 		return nil, err
 	}

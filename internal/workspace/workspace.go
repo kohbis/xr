@@ -132,16 +132,6 @@ func (w *Workspace) Add(ctx context.Context, repo config.Repository) error {
 	return w.addRepo(ctx, repo, wsDir)
 }
 
-func expandTilde(path string) string {
-	if strings.HasPrefix(path, "~/") {
-		home, err := os.UserHomeDir()
-		if err == nil {
-			return filepath.Join(home, path[2:])
-		}
-	}
-	return path
-}
-
 func (w *Workspace) addSymlink(repo config.Repository, destPath string) error {
 	p := w.printer()
 	p.Header(repo.Name, "symlink")
@@ -149,7 +139,7 @@ func (w *Workspace) addSymlink(repo config.Repository, destPath string) error {
 		p.Skip("already exists")
 		return nil
 	}
-	p.Action(fmt.Sprintf("linking to %s", expandTilde(repo.Source)))
+	p.Action(fmt.Sprintf("linking to %s", config.ExpandTilde(repo.Source)))
 	if err := createSymlink(repo, destPath); err != nil {
 		return err
 	}
@@ -163,7 +153,7 @@ func createSymlink(repo config.Repository, destPath string) error {
 	if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
 		return fmt.Errorf("creating parent directory: %w", err)
 	}
-	if err := os.Symlink(expandTilde(repo.Source), destPath); err != nil {
+	if err := os.Symlink(config.ExpandTilde(repo.Source), destPath); err != nil {
 		return fmt.Errorf("creating symlink: %w", err)
 	}
 	return nil
@@ -546,11 +536,11 @@ func (w *Workspace) syncSymlink(ctx context.Context, repo config.Repository, des
 		p.Skip("missing (use --clone-missing or run 'xr init')")
 		return true, true, nil
 	case err != nil && opts.DryRun:
-		p.Action(fmt.Sprintf("preview: would link to %s", expandTilde(repo.Source)))
+		p.Action(fmt.Sprintf("preview: would link to %s", config.ExpandTilde(repo.Source)))
 		p.Skip("preview")
 		return true, false, nil
 	case err != nil:
-		p.Action(fmt.Sprintf("linking to %s", expandTilde(repo.Source)))
+		p.Action(fmt.Sprintf("linking to %s", config.ExpandTilde(repo.Source)))
 		if err := createSymlink(repo, destPath); err != nil {
 			return false, false, err
 		}

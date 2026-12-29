@@ -115,12 +115,7 @@ func loadDiffWorkspace(ctx context.Context) (*config.Config, string, []string, e
 	if err := parallel.ValidateJobs(diffJobs); err != nil {
 		return nil, "", nil, err
 	}
-	cfg, err := config.LoadCommand(rootCmd)
-	if err != nil {
-		return nil, "", nil, err
-	}
-	cfg = cfg.WithTags(diffTags)
-	return resolveTargets(ctx, cfg, diffRepo, diffWorktree)
+	return loadTargets(ctx, diffTags, diffRepo, diffWorktree)
 }
 
 // scanRepoResult classifies one repository of a diff scan. okStatus is the
@@ -226,10 +221,7 @@ func runDiffFile(ctx context.Context, path string) error {
 		return err
 	}
 
-	comparisons, timings, err := diff.CompareFile(ctx, cfg, wsDir, path, repoFilter, diffJobs)
-	if err != nil {
-		return fmt.Errorf("comparing files: %w", err)
-	}
+	comparisons, timings := diff.CompareFile(ctx, cfg, wsDir, path, repoFilter, diffJobs)
 
 	result := output.CommandResult{
 		Command: "diff file",
@@ -325,10 +317,7 @@ func runDiffHistory(cmd *cobra.Command, query string) error {
 		return err
 	}
 
-	history, err := diff.SearchHistoryResults(cmd.Context(), cfg, wsDir, query, repoFilter, diffJobs)
-	if err != nil {
-		return err
-	}
+	history := diff.SearchHistoryResults(cmd.Context(), cfg, wsDir, query, repoFilter, diffJobs)
 
 	repos := make([]output.RepoResult, 0, len(history))
 	matches := 0

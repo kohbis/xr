@@ -78,7 +78,7 @@ Without prompts, repo name(s) are required and --force or --yes is required to c
 			if !shouldPrompt {
 				return fmt.Errorf("non-interactive remove requires --force or --yes")
 			}
-			ok, err := promptConfirmRemove()
+			ok, err := interactive.Confirm("Proceed", true)
 			if err != nil {
 				return err
 			}
@@ -125,11 +125,7 @@ func promptRemoveTargetsInteractive(reposByName map[string]config.Repository) ([
 	for name := range reposByName {
 		names = append(names, name)
 	}
-	return promptMultiSelect("Select repos to remove", names, 15)
-}
-
-func promptConfirmRemove() (bool, error) {
-	return promptConfirm("Proceed", true)
+	return interactive.MultiSelect("Select repos to remove", names, 15)
 }
 
 func init() {

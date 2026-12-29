@@ -60,26 +60,6 @@ func TestContainsLine(t *testing.T) {
 	}
 }
 
-func TestExpandTilde(t *testing.T) {
-	result := expandTilde("~/projects/repo")
-	if result == "~/projects/repo" {
-		t.Error("expandTilde did not expand ~/")
-	}
-	if len(result) == 0 {
-		t.Error("expandTilde returned empty string")
-	}
-
-	plain := "/absolute/path"
-	if got := expandTilde(plain); got != plain {
-		t.Errorf("expandTilde(%q) = %q, want unchanged", plain, got)
-	}
-
-	relative := "relative/path"
-	if got := expandTilde(relative); got != relative {
-		t.Errorf("expandTilde(%q) = %q, want unchanged", relative, got)
-	}
-}
-
 func TestNew(t *testing.T) {
 	cfg := &config.Config{Workspace: "./repos"}
 	ws := New("/tmp/ws", cfg)

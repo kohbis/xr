@@ -2,12 +2,10 @@ package branch
 
 import (
 	"fmt"
-	"os"
 
+	"github.com/kohbis/xr/cmd/worktree"
 	"github.com/kohbis/xr/internal/config"
-	"github.com/kohbis/xr/internal/exitcode"
 	"github.com/kohbis/xr/internal/interactive"
-	"github.com/kohbis/xr/internal/output"
 	wt "github.com/kohbis/xr/internal/worktree"
 	"github.com/spf13/cobra"
 )
@@ -89,7 +87,7 @@ Examples:
 			if !pruneJSON {
 				fmt.Println("No finished branches to delete.")
 			}
-			return report(cmd, result)
+			return worktree.ReportResult(cmd, "branch prune", result, pruneJSON)
 		}
 		if !pruneJSON {
 			fmt.Printf("The following branch(es) are finished:\n")
@@ -98,13 +96,13 @@ Examples:
 			}
 		}
 		if !pruneDryRun {
-			confirmed, err := confirmDelete(cmd)
+			confirmed, err := interactive.ConfirmOrYes(cmd, "branch prune", "Proceed")
 			if err != nil {
 				return err
 			}
 			if !confirmed {
 				if pruneJSON {
-					return report(cmd, result)
+					return worktree.ReportResult(cmd, "branch prune", result, pruneJSON)
 				}
 				fmt.Println("Aborted.")
 				return nil
@@ -115,65 +113,8 @@ Examples:
 			finished = append(finished, c.Entry)
 		}
 		result.Outcomes = append(result.Outcomes, m.DeleteBranches(cmd.Context(), finished, pruneDryRun).Outcomes...)
-		return report(cmd, result)
+		return worktree.ReportResult(cmd, "branch prune", result, pruneJSON)
 	},
-}
-
-func confirmDelete(cmd *cobra.Command) (bool, error) {
-	if interactive.Yes(cmd) {
-		return true, nil
-	}
-	shouldPrompt, err := interactive.ShouldPrompt(cmd)
-	if err != nil {
-		return false, err
-	}
-	if !shouldPrompt {
-		return false, fmt.Errorf("non-interactive branch prune requires --yes")
-	}
-	return interactive.Confirm("Proceed", true)
-}
-
-// report prints the result as text or JSON, and exits non-zero when any
-// branch failed, so the exit status alone can gate a pipeline.
-func report(cmd *cobra.Command, result *wt.Result) error {
-	changed, skipped, failed := result.Counts()
-	if pruneJSON {
-		outcomes := result.Outcomes
-		if outcomes == nil {
-			outcomes = []wt.Outcome{}
-		}
-		summaries := result.ByRepo()
-		repos := make([]output.RepoResult, 0, len(summaries))
-		for _, s := range summaries {
-			repos = append(repos, output.RepoResult{Name: s.Repo, Status: s.Status, Error: s.Error, Metrics: s.Counts, DurationMS: output.MillisOf(s.Duration)})
-		}
-		err := output.PrintJSON(output.CommandResult{
-			Command: "branch prune",
-			Summary: map[string]int{"changed": changed, "skipped": skipped, "failed": failed},
-			Repos:   repos,
-			Data:    map[string]any{"outcomes": outcomes},
-		})
-		if err != nil {
-			return err
-		}
-	} else {
-		p := output.NewSyncPrinter(os.Stdout, os.Stderr)
-		for _, o := range result.Outcomes {
-			p.Header(o.Repo, "branch")
-			switch o.Status {
-			case wt.StatusDeleted:
-				p.OK("deleted branch " + o.Branch)
-			case wt.StatusPreview:
-				p.Skip("preview: " + o.Detail)
-			case wt.StatusSkipped:
-				p.Skip(o.Detail)
-			case wt.StatusFailed:
-				p.Fail(o.Detail)
-			}
-		}
-		output.PrintActionSummary("deleted", changed, skipped, failed)
-	}
-	return exitcode.FailedIf(cmd, failed)
 }
 
 func init() {
