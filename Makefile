@@ -1,4 +1,4 @@
-.PHONY: build test lint lint-fix release-dry-run tag release
+.PHONY: build test lint lint-fix release-dry-run check-version tag release
 
 build:
 	go build -o xr .
@@ -15,8 +15,12 @@ lint-fix:
 release-dry-run:
 	goreleaser release --snapshot --clean
 
-tag:
-	@test -n "$(V)" || (echo "usage: make tag V=0.1.0" && exit 1)
+# V is the version without the leading v, such as 1.2.3 or 1.2.3-rc.1, so that
+# the tag is v$(V). Checked before any git command runs.
+check-version:
+	@printf '%s' "$(V)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' || (echo "error: V must be a version such as 1.2.3, without the leading v (got '$(V)')" && exit 1)
+
+tag: check-version
 	@test "$$(git branch --show-current)" = "main" || (echo "error: not on main branch" && exit 1)
 	@git fetch --tags origin main
 	@test "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" || (echo "error: local main is not up to date with origin/main" && exit 1)
@@ -24,8 +28,7 @@ tag:
 	git tag -a v$(V) -m "Release v$(V)"
 	@echo "Created tag v$(V). Run 'git push origin v$(V)' to trigger release."
 
-release:
-	@test -n "$(V)" || (echo "usage: make release V=0.1.0" && exit 1)
+release: check-version
 	@test "$$(git branch --show-current)" = "main" || (echo "error: not on main branch" && exit 1)
 	@git fetch --tags origin main
 	@test "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" || (echo "error: local main is not up to date with origin/main" && exit 1)
