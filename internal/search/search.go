@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -172,7 +171,7 @@ func sortMatches(matches []Match) {
 // builtin engine: ripgrep cannot read git objects, and git grep has its own
 // regular expression syntax.
 func searchRev(ctx context.Context, repoName, repoPath string, opts Options) ([]Match, error) {
-	pattern, err := compilePattern(opts)
+	m, err := compileMatcher(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +191,7 @@ func searchRev(ctx context.Context, repoName, repoPath string, opts Options) ([]
 	}
 	var matches []Match
 	err = git.ReadBlobs(ctx, repoPath, kept, func(b git.Blob, content []byte) {
-		matches = append(matches, searchContent(repoName, b.Path, content, pattern, opts.Context)...)
+		matches = append(matches, searchContent(repoName, b.Path, content, m, opts.Context)...)
 	})
 	if err != nil {
 		return nil, err
@@ -353,87 +352,6 @@ func parseRipgrepLine(repoName, line string) (Match, bool) {
 		Content:   parts[2],
 		IsContext: isContext,
 	}, true
-}
-
-// compilePattern is opts.Pattern as the builtin engine matches it.
-func compilePattern(opts Options) (*regexp.Regexp, error) {
-	patternStr := opts.Pattern
-	if !opts.UseRegex {
-		patternStr = regexp.QuoteMeta(patternStr)
-	}
-	flags := ""
-	if opts.IgnoreCase {
-		flags = "(?i)"
-	}
-	pattern, err := regexp.Compile(flags + patternStr)
-	if err != nil {
-		return nil, fmt.Errorf("invalid pattern: %w", err)
-	}
-	return pattern, nil
-}
-
-func searchBuiltin(repoName, repoPath string, files []string, opts Options) ([]Match, error) {
-	pattern, err := compilePattern(opts)
-	if err != nil {
-		return nil, err
-	}
-
-	var matches []Match
-	for _, rel := range files {
-		fileMatches, err := searchFile(repoName, rel, filepath.Join(repoPath, filepath.FromSlash(rel)), pattern, opts.Context)
-		if err != nil {
-			continue
-		}
-		matches = append(matches, fileMatches...)
-	}
-	return matches, nil
-}
-
-func searchFile(repoName, rel, filePath string, pattern *regexp.Regexp, contextLines int) ([]Match, error) {
-	content, err := os.ReadFile(filePath)
-	if err != nil {
-		return nil, err
-	}
-	return searchContent(repoName, rel, content, pattern, contextLines), nil
-}
-
-// searchContent returns the matches in the content of one file, along with the
-// requested context lines. Binary files are skipped, matching what ripgrep
-// reports for them.
-func searchContent(repoName, rel string, content []byte, pattern *regexp.Regexp, contextLines int) []Match {
-	if isBinary(content) {
-		return nil
-	}
-
-	lines := strings.Split(strings.TrimSuffix(string(content), "\n"), "\n")
-	if len(lines) == 1 && lines[0] == "" {
-		return nil
-	}
-
-	var matches []Match
-	emittedLines := make(map[int]bool)
-	for i, line := range lines {
-		if !pattern.MatchString(line) {
-			continue
-		}
-		start := max(0, i-contextLines)
-		end := min(len(lines)-1, i+contextLines)
-		for j := start; j <= end; j++ {
-			if emittedLines[j] {
-				continue
-			}
-			matches = append(matches, Match{
-				Repo:    repoName,
-				File:    rel,
-				Line:    j + 1,
-				Content: lines[j],
-				// Another match can fall inside the context of this one.
-				IsContext: !pattern.MatchString(lines[j]),
-			})
-			emittedLines[j] = true
-		}
-	}
-	return matches
 }
 
 // searchStatus is the repository's status in --json output.
