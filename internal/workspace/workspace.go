@@ -633,7 +633,7 @@ func (w *Workspace) syncGitRepo(ctx context.Context, repo config.Repository, dir
 	}
 
 	if opts.Pull {
-		if err := pullBranch(ctx, dir, repo, p); err != nil {
+		if err := pullBranch(ctx, dir, repo, opts.Fetch, p); err != nil {
 			return false, err
 		}
 	}
@@ -788,7 +788,14 @@ func checkoutBranch(ctx context.Context, dir string, repo config.Repository, opt
 // pullBranch pulls the configured branch, or the checked-out one when
 // repos.yaml names none. An undeterminable branch is a failed step, not a
 // failed sync.
-func pullBranch(ctx context.Context, dir string, repo config.Repository, p *output.SyncPrinter) error {
+//
+// After fetchOrigin (fetched), origin/<branch> is already current, so the pull
+// reads it from the local repository rather than asking origin again: the
+// second round trip cost as much as the fetch. It is still a git pull, so
+// pull.rebase, pull.ff and the branch's own settings apply as before. A branch
+// the fetch did not bring in (a remote whose refspec leaves it out) is pulled
+// from origin.
+func pullBranch(ctx context.Context, dir string, repo config.Repository, fetched bool, p *output.SyncPrinter) error {
 	branch := repo.Branch
 	if branch == "" {
 		branch = gitCurrentBranch(ctx, dir)
@@ -798,7 +805,18 @@ func pullBranch(ctx context.Context, dir string, repo config.Repository, p *outp
 		return nil
 	}
 	p.Action(fmt.Sprintf("pulling origin/%s", branch))
-	if err := git.RunQuiet(ctx, dir, "pull", "origin", branch); err != nil {
+	args := []string{"pull", "origin", branch}
+	if fetched {
+		tracking := "refs/remotes/origin/" + branch
+		exists, err := git.RefExists(ctx, dir, tracking)
+		if err != nil {
+			return fmt.Errorf("pull origin/%s: %w", branch, err)
+		}
+		if exists {
+			args = []string{"pull", ".", tracking}
+		}
+	}
+	if err := git.RunQuiet(ctx, dir, args...); err != nil {
 		return fmt.Errorf("pull origin/%s: %w", branch, err)
 	}
 	p.OK("up to date")
