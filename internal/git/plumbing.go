@@ -2,16 +2,11 @@ package git
 
 import (
 	"context"
-	"fmt"
 	"strings"
 )
 
 func gitHasStash(ctx context.Context, repoPath string) (bool, error) {
 	return RefExists(ctx, repoPath, "refs/stash")
-}
-
-func gitHasHead(ctx context.Context, repoPath string) (bool, error) {
-	return RefExists(ctx, repoPath, "HEAD")
 }
 
 func gitCurrentBranch(ctx context.Context, repoPath string) (string, error) {
@@ -24,36 +19,6 @@ func gitCurrentBranch(ctx context.Context, repoPath string) (string, error) {
 		return "(detached)", nil
 	}
 	return branch, nil
-}
-
-func gitUpstreamMark(ctx context.Context, repoPath string) (string, error) {
-	if err := RunOK(ctx, repoPath, []int{128}, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err != nil {
-		if exitedWith(err, 128) {
-			return "", nil
-		}
-		return "", err
-	}
-
-	out, err := RunOutput(ctx, repoPath, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
-	if err != nil {
-		return "", err
-	}
-	fields := strings.Fields(strings.TrimSpace(string(out)))
-	if len(fields) != 2 {
-		return "", fmt.Errorf("unexpected rev-list output: %q", strings.TrimSpace(string(out)))
-	}
-	ahead := fields[0] != "0"
-	behind := fields[1] != "0"
-	switch {
-	case ahead && behind:
-		return "<>", nil
-	case ahead:
-		return ">", nil
-	case behind:
-		return "<", nil
-	default:
-		return "=", nil
-	}
 }
 
 func isGitWorktree(ctx context.Context, repoPath string) (bool, error) {
