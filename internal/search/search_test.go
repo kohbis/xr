@@ -19,96 +19,6 @@ import (
 	"github.com/kohbis/xr/internal/git"
 )
 
-func TestParseRipgrepOutput_StandardOutput(t *testing.T) {
-	output := "main.go\x1f10\x1ffunc main() {\n" +
-		"lib/util.go\x1f25\x1freturn nil\n"
-
-	matches := parseRipgrepOutput("proj", output)
-	if len(matches) != 2 {
-		t.Fatalf("got %d matches, want 2", len(matches))
-	}
-	if matches[0].File != "main.go" || matches[0].Line != 10 || matches[0].Content != "func main() {" {
-		t.Errorf("first match = %+v", matches[0])
-	}
-	if matches[0].IsContext {
-		t.Error("match line should not be marked as context")
-	}
-	if matches[1].File != "lib/util.go" || matches[1].Line != 25 {
-		t.Errorf("second match = %+v", matches[1])
-	}
-}
-
-func TestParseRipgrepOutput_ContextLines(t *testing.T) {
-	output := "main.go\x1e9\x1eimport \"fmt\"\n" +
-		"main.go\x1f10\x1ffunc main() {\n"
-
-	matches := parseRipgrepOutput("proj", output)
-	if len(matches) != 2 {
-		t.Fatalf("got %d matches, want 2", len(matches))
-	}
-	if !matches[0].IsContext {
-		t.Error("line separated by the context separator should be marked as context")
-	}
-	if matches[1].IsContext {
-		t.Error("line separated by the match separator should not be context")
-	}
-}
-
-func TestParseRipgrepOutput_EmptyOutput(t *testing.T) {
-	if matches := parseRipgrepOutput("proj", ""); len(matches) != 0 {
-		t.Errorf("got %d matches for empty output, want 0", len(matches))
-	}
-}
-
-func TestParseRipgrepOutput_SkipsNonResultLines(t *testing.T) {
-	// The "--" between context groups and the note ripgrep prints for a binary
-	// file carry no line number, so neither becomes a match.
-	output := "--\n" +
-		"bin.dat: binary file matches (found \"\\0\" byte around offset 5)\n" +
-		"main.go\x1f1\x1fhit\n"
-
-	matches := parseRipgrepOutput("proj", output)
-	if len(matches) != 1 || matches[0].File != "main.go" {
-		t.Errorf("matches = %+v, want only main.go", matches)
-	}
-}
-
-func TestParseRipgrepOutput_PathWithSeparatorCharacters(t *testing.T) {
-	// A path containing ":" and "-" used to confuse the old heuristic parser.
-	output := "weird:name-1.go\x1f7\x1fhit\n"
-
-	matches := parseRipgrepOutput("proj", output)
-	if len(matches) != 1 {
-		t.Fatalf("got %d matches, want 1", len(matches))
-	}
-	if matches[0].File != "weird:name-1.go" || matches[0].Line != 7 || matches[0].Content != "hit" {
-		t.Errorf("match = %+v", matches[0])
-	}
-}
-
-func TestBatchFiles(t *testing.T) {
-	files := []string{"aaaa", "bbbb", "cccc"}
-	// Budget for two paths of five bytes each.
-	batches := batchFiles(files, 10)
-	if len(batches) != 2 {
-		t.Fatalf("got %d batches, want 2: %v", len(batches), batches)
-	}
-	if len(batches[0]) != 2 || len(batches[1]) != 1 {
-		t.Errorf("batches = %v", batches)
-	}
-
-	var flat []string
-	for _, b := range batchFiles(files, 1) {
-		flat = append(flat, b...)
-	}
-	if strings.Join(flat, ",") != "aaaa,bbbb,cccc" {
-		t.Errorf("a tiny budget must still cover every file, got %v", flat)
-	}
-	if len(batchFiles(nil, 10)) != 0 {
-		t.Error("no files should produce no batches")
-	}
-}
-
 func TestSearchFile_BasicMatch(t *testing.T) {
 	dir := t.TempDir()
 	filePath := filepath.Join(dir, "test.txt")
@@ -200,7 +110,7 @@ func TestSearchFile_ContextDoesNotDuplicate(t *testing.T) {
 	}
 }
 
-func TestSearchBuiltin_GlobFilter(t *testing.T) {
+func TestSearchFiles_GlobFilter(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "hello.go"), []byte("package main\n"), 0644); err != nil {
 		t.Fatal(err)
@@ -213,9 +123,9 @@ func TestSearchBuiltin_GlobFilter(t *testing.T) {
 		Pattern: "package",
 		Globs:   []string{"*.go"},
 	}
-	matches, err := searchBuiltinAll(t, "repo", dir, opts)
+	matches, err := searchAll(t, "repo", dir, opts)
 	if err != nil {
-		t.Fatalf("searchBuiltin() error = %v", err)
+		t.Fatalf("searchFiles() error = %v", err)
 	}
 
 	if len(matches) != 1 {
@@ -226,23 +136,23 @@ func TestSearchBuiltin_GlobFilter(t *testing.T) {
 	}
 }
 
-func TestSearchBuiltin_IgnoreCase(t *testing.T) {
+func TestSearchFiles_IgnoreCase(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "test.txt"), []byte("Hello World\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
 	opts := Options{Pattern: "hello", IgnoreCase: true}
-	matches, err := searchBuiltinAll(t, "repo", dir, opts)
+	matches, err := searchAll(t, "repo", dir, opts)
 	if err != nil {
-		t.Fatalf("searchBuiltin() error = %v", err)
+		t.Fatalf("searchFiles() error = %v", err)
 	}
 	if len(matches) != 1 {
 		t.Errorf("got %d matches, want 1", len(matches))
 	}
 }
 
-func TestSearchBuiltin_SkipsGitDirButCoversDotFiles(t *testing.T) {
+func TestSearchFiles_SkipsGitDirButCoversDotFiles(t *testing.T) {
 	dir := t.TempDir()
 	// A dot directory a project actually tracks, such as .github, is part of
 	// the repository and is searched; only .git itself is off limits.
@@ -265,9 +175,9 @@ func TestSearchBuiltin_SkipsGitDirButCoversDotFiles(t *testing.T) {
 	}
 
 	opts := Options{Pattern: "match"}
-	matches, err := searchBuiltinAll(t, "repo", dir, opts)
+	matches, err := searchAll(t, "repo", dir, opts)
 	if err != nil {
-		t.Fatalf("searchBuiltin() error = %v", err)
+		t.Fatalf("searchFiles() error = %v", err)
 	}
 	var files []string
 	for _, m := range matches {
@@ -279,16 +189,16 @@ func TestSearchBuiltin_SkipsGitDirButCoversDotFiles(t *testing.T) {
 	}
 }
 
-func TestSearchBuiltin_Regex(t *testing.T) {
+func TestSearchFiles_Regex(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "test.txt"), []byte("func main() {\nvar x = 1\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
 	opts := Options{Pattern: `func\s+\w+`, UseRegex: true}
-	matches, err := searchBuiltinAll(t, "repo", dir, opts)
+	matches, err := searchAll(t, "repo", dir, opts)
 	if err != nil {
-		t.Fatalf("searchBuiltin() error = %v", err)
+		t.Fatalf("searchFiles() error = %v", err)
 	}
 	if len(matches) != 1 {
 		t.Errorf("got %d matches, want 1", len(matches))
@@ -331,7 +241,7 @@ func TestSearch_RepoFilter(t *testing.T) {
 	}
 }
 
-func TestSearch_BuiltinMultiRepo(t *testing.T) {
+func TestSearchFiles_MultiRepo(t *testing.T) {
 	dir := t.TempDir()
 	reposDir := filepath.Join(dir, "repos")
 	for _, name := range []string{"app", "lib"} {
@@ -355,9 +265,9 @@ func TestSearch_BuiltinMultiRepo(t *testing.T) {
 		},
 	}
 
-	matches, err := searchBuiltinAll(t, "app", filepath.Join(reposDir, "app"), Options{Pattern: "fmt"})
+	matches, err := searchAll(t, "app", filepath.Join(reposDir, "app"), Options{Pattern: "fmt"})
 	if err != nil {
-		t.Fatalf("searchBuiltin() error = %v", err)
+		t.Fatalf("searchFiles() error = %v", err)
 	}
 	if len(matches) != 1 {
 		t.Errorf("app: got %d matches, want 1", len(matches))
@@ -402,51 +312,51 @@ func TestSearch_SkipsMissingRepo(t *testing.T) {
 	}
 }
 
-func TestSearchBuiltin_FixedString(t *testing.T) {
+func TestSearchFiles_FixedString(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "test.txt"), []byte("func main() {\nvar x = 1\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
 	opts := Options{Pattern: "func main()", UseRegex: false}
-	matches, err := searchBuiltinAll(t, "repo", dir, opts)
+	matches, err := searchAll(t, "repo", dir, opts)
 	if err != nil {
-		t.Fatalf("searchBuiltin() error = %v", err)
+		t.Fatalf("searchFiles() error = %v", err)
 	}
 	if len(matches) != 1 {
 		t.Errorf("got %d matches, want 1", len(matches))
 	}
 }
 
-func TestSearchBuiltin_FixedStringDoesNotInterpretRegex(t *testing.T) {
+func TestSearchFiles_FixedStringDoesNotInterpretRegex(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "test.txt"), []byte("price is $10.00\nprice is 10000\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
 	opts := Options{Pattern: "$10.00", UseRegex: false}
-	matches, err := searchBuiltinAll(t, "repo", dir, opts)
+	matches, err := searchAll(t, "repo", dir, opts)
 	if err != nil {
-		t.Fatalf("searchBuiltin() error = %v", err)
+		t.Fatalf("searchFiles() error = %v", err)
 	}
 	if len(matches) != 1 {
 		t.Errorf("got %d matches, want 1 (should not match regex-special chars literally)", len(matches))
 	}
 }
 
-// searchBuiltinAll runs the builtin engine over the whole repository, the way
-// searchRepo does, so tests do not have to enumerate files themselves.
-func searchBuiltinAll(t *testing.T, repoName, repoPath string, opts Options) ([]Match, error) {
+// searchAll runs searchFiles over the whole repository, the way searchRepo
+// does, so tests do not have to enumerate files themselves.
+func searchAll(t *testing.T, repoName, repoPath string, opts Options) ([]Match, error) {
 	t.Helper()
 	files, err := listFiles(t.Context(), repoPath, opts.Globs)
 	if err != nil {
 		return nil, err
 	}
-	return searchBuiltin(repoName, repoPath, files, opts)
+	return searchFiles(repoName, repoPath, files, opts)
 }
 
 // buildParityFixture creates a git repository holding one file of every kind
-// the two engines used to disagree about.
+// a search has to treat specially.
 func buildParityFixture(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -491,23 +401,16 @@ func buildParityFixture(t *testing.T) string {
 	return dir
 }
 
-func searchWithEngine(t *testing.T, useRipgrep bool, repoPath string, opts Options) []Match {
+// searchFixture searches the repository at repoPath, failing the test on an
+// error.
+func searchFixture(t *testing.T, repoPath string, opts Options) []Match {
 	t.Helper()
-	original := isRipgrepAvailable
-	isRipgrepAvailable = func() bool { return useRipgrep }
-	t.Cleanup(func() { isRipgrepAvailable = original })
-
-	if useRipgrep {
-		if _, err := exec.LookPath("rg"); err != nil {
-			t.Skip("ripgrep not installed")
-		}
-	}
 	matches, err := searchRepo(t.Context(), "repo", repoPath, opts)
 	if err != nil {
 		t.Fatalf("searchRepo() error = %v", err)
 	}
 	// Deliberately not sorted here: searchRepo must return a deterministic
-	// order by itself, whichever engine ran.
+	// order by itself.
 	return matches
 }
 
@@ -519,9 +422,9 @@ func summarize(matches []Match) string {
 	return strings.Join(lines, "\n")
 }
 
-// TestSearchRepo_EnginesAgree is the point of sharing one file list: the
-// results must not depend on whether ripgrep is installed.
-func TestSearchRepo_EnginesAgree(t *testing.T) {
+// TestSearchRepo_Cases pins what the working tree search returns, and that
+// --rev returns the same from the commit of the same files.
+func TestSearchRepo_Cases(t *testing.T) {
 	dir := buildParityFixture(t)
 
 	cases := []struct {
@@ -549,7 +452,7 @@ func TestSearchRepo_EnginesAgree(t *testing.T) {
 			want: "sub/nested.go:1:false:needle here",
 		},
 		{
-			name: "repeated ripgrep runs keep the order",
+			name: "repeated runs keep the order",
 			opts: Options{Pattern: "needle", Globs: []string{"*.go"}},
 			want: "sub/nested.go:1:false:needle here\n" +
 				"top.go:1:false:needle here",
@@ -605,21 +508,16 @@ func TestSearchRepo_EnginesAgree(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			builtin := summarize(searchWithEngine(t, false, dir, tc.opts))
-			ripgrep := summarize(searchWithEngine(t, true, dir, tc.opts))
-
-			if builtin != tc.want {
-				t.Errorf("builtin engine =\n%s\nwant:\n%s", builtin, tc.want)
-			}
-			if ripgrep != builtin {
-				t.Errorf("engines disagree:\nripgrep:\n%s\nbuiltin:\n%s", ripgrep, builtin)
+			got := summarize(searchFixture(t, dir, tc.opts))
+			if got != tc.want {
+				t.Errorf("working tree =\n%s\nwant:\n%s", got, tc.want)
 			}
 
 			// The fixture is committed, so its commit holds the same files.
 			opts := tc.opts
 			opts.Rev = "HEAD"
-			if rev := summarize(searchWithEngine(t, true, dir, opts)); rev != builtin {
-				t.Errorf("--rev HEAD disagrees:\n%s\nworking tree:\n%s", rev, builtin)
+			if rev := summarize(searchFixture(t, dir, opts)); rev != got {
+				t.Errorf("--rev HEAD disagrees:\n%s\nworking tree:\n%s", rev, got)
 			}
 		})
 	}
@@ -655,7 +553,7 @@ func TestSearchRepo_Rev(t *testing.T) {
 
 	search := func(dir string, opts Options) string {
 		t.Helper()
-		return summarize(searchWithEngine(t, false, dir, opts))
+		return summarize(searchFixture(t, dir, opts))
 	}
 	got := search(dir, Options{Pattern: "needle", Rev: "v1", Globs: []string{"*.go"}, Context: 1})
 	want := "no newline é.go:1:true:first\n" +
@@ -682,9 +580,9 @@ func TestSearchRepo_Rev(t *testing.T) {
 	}
 }
 
-// git lists paths that are not files on disk, and the engines treat those
-// differently when they are handed over.
-func TestSearchRepo_EnginesAgreeOnPathsThatAreNotFiles(t *testing.T) {
+// git lists paths that are not files on disk: a submodule, links, and a file
+// deleted from the working tree. Only files are searched.
+func TestSearchRepo_PathsThatAreNotFiles(t *testing.T) {
 	dir := buildParityFixture(t)
 	run := func(args ...string) {
 		t.Helper()
@@ -705,7 +603,6 @@ func TestSearchRepo_EnginesAgreeOnPathsThatAreNotFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Checked on its own, so that a machine without ripgrep covers it too.
 	files, err := listFiles(t.Context(), dir, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -719,20 +616,19 @@ func TestSearchRepo_EnginesAgreeOnPathsThatAreNotFiles(t *testing.T) {
 		"filelink.go:1:false:needle here\n" +
 		"sub/nested.go:1:false:needle here\n" +
 		"top.go:1:false:needle here"
-	for _, useRipgrep := range []bool{false, true} {
-		if got := summarize(searchWithEngine(t, useRipgrep, dir, Options{Pattern: "needle"})); got != want {
-			t.Errorf("ripgrep %t =\n%s\nwant:\n%s", useRipgrep, got, want)
-		}
+	if got := summarize(searchFixture(t, dir, Options{Pattern: "needle"})); got != want {
+		t.Errorf("search =\n%s\nwant:\n%s", got, want)
 	}
 }
 
-func TestSearchRepo_EnginesAgreeOnUnreadableFile(t *testing.T) {
+func TestSearchRepo_SkipsUnreadableFile(t *testing.T) {
 	dir := buildParityFixture(t)
 	unreadable := filepath.Join(dir, "notes.txt")
 	if err := os.Chmod(unreadable, 0); err != nil {
 		t.Fatal(err)
 	}
-	if isReadable(unreadable) {
+	if f, err := os.Open(unreadable); err == nil {
+		_ = f.Close()
 		t.Skip("permissions do not apply to this user")
 	}
 
@@ -740,11 +636,9 @@ func TestSearchRepo_EnginesAgreeOnUnreadableFile(t *testing.T) {
 		{"", ".github/ci.yml:1:false:needle here\nsub/nested.go:1:false:needle here\ntop.go:1:false:needle here"},
 		{"notes.txt", ""},
 	} {
-		for _, useRipgrep := range []bool{false, true} {
-			opts := Options{Pattern: "needle", Globs: []string{tc.glob}}
-			if got := summarize(searchWithEngine(t, useRipgrep, dir, opts)); got != tc.want {
-				t.Errorf("glob %q, ripgrep %t =\n%s\nwant:\n%s", tc.glob, useRipgrep, got, tc.want)
-			}
+		opts := Options{Pattern: "needle", Globs: []string{tc.glob}}
+		if got := summarize(searchFixture(t, dir, opts)); got != tc.want {
+			t.Errorf("glob %q =\n%s\nwant:\n%s", tc.glob, got, tc.want)
 		}
 	}
 
@@ -754,25 +648,6 @@ func TestSearchRepo_EnginesAgreeOnUnreadableFile(t *testing.T) {
 		if matches, err := searchRepo(t.Context(), "repo", d, opts); err == nil {
 			t.Errorf("invalid pattern = %v, want an error", matches)
 		}
-	}
-}
-
-func TestSearchRepo_BatchesLargeFileLists(t *testing.T) {
-	dir := buildParityFixture(t)
-	// Force many ripgrep invocations to prove batching does not lose or
-	// duplicate results.
-	files, err := listFiles(t.Context(), dir, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(batchFiles(files, 8)) < 2 {
-		t.Fatalf("fixture should split into several batches, got %d", len(batchFiles(files, 8)))
-	}
-
-	want := summarize(searchWithEngine(t, false, dir, Options{Pattern: "needle"}))
-	got := summarize(searchWithEngine(t, true, dir, Options{Pattern: "needle"}))
-	if got != want {
-		t.Errorf("batched ripgrep run =\n%s\nwant:\n%s", got, want)
 	}
 }
 

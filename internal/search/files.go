@@ -15,7 +15,7 @@ import (
 )
 
 // binarySniffLen is how much of a file is inspected for a NUL byte before it is
-// treated as binary. ripgrep uses a comparable prefix scan.
+// treated as binary.
 const binarySniffLen = 8000
 
 // listFiles returns the paths, relative to repoPath and slash-separated, that a
@@ -25,10 +25,7 @@ const binarySniffLen = 8000
 // ignored), so ignored build output and dependency trees never take part in a
 // search. Outside a git repository it falls back to walking the directory,
 // skipping .git. Paths git lists that are not files on disk are left out: a
-// submodule or a link to a directory, which ripgrep would descend into and the
-// builtin engine would not, and a deleted file, which ripgrep fails on. Both
-// search engines are handed this same list, which is what keeps results
-// identical whether or not ripgrep is installed.
+// submodule, a link to a directory, and a deleted file.
 func listFiles(ctx context.Context, repoPath string, globs []string) ([]string, error) {
 	files, err := git.ListFiles(ctx, repoPath)
 	if err != nil {
@@ -144,7 +141,7 @@ func matchExclusion(glob, rel string) (bool, error) {
 }
 
 // matchGlob reports whether the slash-separated path rel satisfies glob, using
-// the rule ripgrep and .gitignore share: a pattern without a separator matches
+// the rule of .gitignore: a pattern without a separator matches
 // the file name at any depth ("*.go"), while a pattern containing one matches
 // the whole relative path ("cmd/*.go"). A leading "**/" is redundant under that
 // rule and is dropped. An empty glob matches everything.
@@ -160,9 +157,7 @@ func matchGlob(glob, rel string) (bool, error) {
 }
 
 // isBinary reports whether data looks like binary content, i.e. it contains a
-// NUL byte in the inspected prefix. Binary files are left out of results by
-// both engines: ripgrep reports them as a note rather than as matching lines,
-// so skipping them keeps the two in step.
+// NUL byte in the inspected prefix. Binary files are left out of results.
 func isBinary(data []byte) bool {
 	if len(data) > binarySniffLen {
 		data = data[:binarySniffLen]
