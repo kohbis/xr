@@ -1,8 +1,10 @@
 package search
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -115,7 +117,7 @@ func TestSearchFile_BasicMatch(t *testing.T) {
 	}
 
 	pattern := regexp.MustCompile("hello")
-	matches, err := searchFile("repo", "test.txt", filePath, pattern, 0)
+	matches, err := searchFile("repo", "test.txt", filePath, &matcher{line: pattern}, 0)
 	if err != nil {
 		t.Fatalf("searchFile() error = %v", err)
 	}
@@ -140,7 +142,7 @@ func TestSearchFile_WithContext(t *testing.T) {
 	}
 
 	pattern := regexp.MustCompile("target")
-	matches, err := searchFile("repo", "test.txt", filePath, pattern, 1)
+	matches, err := searchFile("repo", "test.txt", filePath, &matcher{line: pattern}, 1)
 	if err != nil {
 		t.Fatalf("searchFile() error = %v", err)
 	}
@@ -168,7 +170,7 @@ func TestSearchFile_NoMatch(t *testing.T) {
 	}
 
 	pattern := regexp.MustCompile("missing")
-	matches, err := searchFile("repo", "test.txt", filePath, pattern, 0)
+	matches, err := searchFile("repo", "test.txt", filePath, &matcher{line: pattern}, 0)
 	if err != nil {
 		t.Fatalf("searchFile() error = %v", err)
 	}
@@ -187,7 +189,7 @@ func TestSearchFile_ContextDoesNotDuplicate(t *testing.T) {
 	}
 
 	pattern := regexp.MustCompile("match")
-	matches, err := searchFile("repo", "test.txt", filePath, pattern, 1)
+	matches, err := searchFile("repo", "test.txt", filePath, &matcher{line: pattern}, 1)
 	if err != nil {
 		t.Fatalf("searchFile() error = %v", err)
 	}
@@ -471,6 +473,8 @@ func buildParityFixture(t *testing.T) string {
 	write(".github/ci.yml", "needle here\n")     // tracked dotfile: searched
 	write("build/generated.go", "needle here\n") // ignored: never searched
 	write("bin.dat", "needle\x00here\n")         // binary: never searched
+	// Under -i, the Kelvin sign folds onto k and the long s onto s.
+	write("fold.txt", "Kelvin\n\u212aelvin\n\u017fecret\nsecret\n")
 
 	cmd := exec.Command("git", "init")
 	cmd.Dir = dir
@@ -579,6 +583,23 @@ func TestSearchRepo_EnginesAgree(t *testing.T) {
 			name: "regex",
 			opts: Options{Pattern: `need\w+`, UseRegex: true, Globs: []string{"top.go"}},
 			want: "top.go:1:false:needle here",
+		},
+		{
+			name: "ignore case folds non-ASCII letters onto k",
+			opts: Options{Pattern: "kelvin", IgnoreCase: true},
+			want: "fold.txt:1:false:Kelvin\n" +
+				"fold.txt:2:false:\u212aelvin",
+		},
+		{
+			name: "ignore case folds non-ASCII letters onto s",
+			opts: Options{Pattern: "SECRET", IgnoreCase: true},
+			want: "fold.txt:3:false:\u017fecret\n" +
+				"fold.txt:4:false:secret",
+		},
+		{
+			name: "line anchors match at each line",
+			opts: Options{Pattern: `^secret$`, UseRegex: true},
+			want: "fold.txt:4:false:secret",
 		},
 	}
 
@@ -689,7 +710,7 @@ func TestSearchRepo_EnginesAgreeOnPathsThatAreNotFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantFiles := []string{".github/ci.yml", ".gitignore", ".gitmodules", "bin.dat", "filelink.go", "near.md", "sub/nested.go", "top.go"}
+	wantFiles := []string{".github/ci.yml", ".gitignore", ".gitmodules", "bin.dat", "filelink.go", "fold.txt", "near.md", "sub/nested.go", "top.go"}
 	if !slices.Equal(files, wantFiles) {
 		t.Errorf("listFiles() = %q, want %q", files, wantFiles)
 	}
@@ -899,5 +920,152 @@ func TestFiles(t *testing.T) {
 	}
 	if Files(nil) == nil {
 		t.Error("Files(nil) must be empty rather than nil, which --json would print as null")
+	}
+}
+
+// The whole-file test may let a file through that has no matching line, but
+// must never turn away one that has.
+func TestCompileMatcher_NeverSkipsAMatchingFile(t *testing.T) {
+	contents := []string{
+		"",
+		"needle\n",
+		"first\nneedle\nlast",
+		"NEEDLE\r\n",
+		"Kelvin\n\u212aelvin\n",
+		"\u017fecret\nsecret\n",
+		"\u212aelvin only\n", // no ASCII k anywhere
+		"\u017fecret only\n", // no ASCII s in "secret"
+		"package main\n\nfunc main() {}\n",
+		"a\nb\nc\n",
+		"x\ny\n",
+		"needle here and needle there\n",
+	}
+	patterns := []Options{
+		{Pattern: "needle"},
+		{Pattern: "needle", IgnoreCase: true},
+		{Pattern: "kelvin", IgnoreCase: true},
+		{Pattern: "SECRET", IgnoreCase: true},
+		{Pattern: "a\nb"},
+		{Pattern: ""},
+		{Pattern: "é", IgnoreCase: true},
+		{Pattern: `^func`, UseRegex: true},
+		{Pattern: `}$`, UseRegex: true},
+		{Pattern: `^b$`, UseRegex: true},
+		{Pattern: `\Ab`, UseRegex: true},
+		{Pattern: `b\z`, UseRegex: true},
+		{Pattern: `(?-m)^b`, UseRegex: true},
+		{Pattern: `(?s)a.b`, UseRegex: true},
+		{Pattern: `^$`, UseRegex: true},
+		{Pattern: `need\w+`, UseRegex: true, IgnoreCase: true},
+		{Pattern: `[^a]`, UseRegex: true},
+		{Pattern: `\w+elvin`, UseRegex: true, IgnoreCase: true},
+		{Pattern: `(?i)SEC(r)et`, UseRegex: true},
+		{Pattern: `(needle|Kelvin)`, UseRegex: true},
+		{Pattern: `e{2}dle`, UseRegex: true},
+	}
+	for _, opts := range patterns {
+		m, err := compileMatcher(opts)
+		if err != nil {
+			t.Fatalf("compileMatcher(%+v) error = %v", opts, err)
+		}
+		for _, content := range contents {
+			lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
+			matched := slices.ContainsFunc(lines, m.line.MatchString)
+			if matched && !m.mayMatch([]byte(content)) {
+				t.Errorf("pattern %+v: a line of %q matches, but the whole-file test skips it", opts, content)
+			}
+			for _, line := range lines {
+				if got, want := m.matches([]byte(line)), m.line.MatchString(line); got != want {
+					t.Errorf("pattern %+v: matches(%q) = %v, the line regexp says %v", opts, line, got, want)
+				}
+			}
+		}
+	}
+}
+
+// Patterns get the fastest test that is safe for them: a required literal,
+// else the pattern over the whole file, else none when it is anchored to the
+// edges of the text.
+func TestCompileMatcher_FastTest(t *testing.T) {
+	for _, tc := range []struct {
+		opts     Options
+		required string
+		fold     bool
+		whole    bool
+	}{
+		{opts: Options{Pattern: "needle"}, required: "needle"},
+		{opts: Options{Pattern: "Needle", IgnoreCase: true}, required: "needle", fold: true},
+		{opts: Options{Pattern: `\Apackage`}, required: `\Apackage`}, // a fixed string
+		{opts: Options{Pattern: "é", IgnoreCase: true}, whole: true}, // folding beyond ASCII
+		{opts: Options{Pattern: `\w+Error\(`, UseRegex: true}, required: "Error("},
+		{opts: Options{Pattern: `^func (\w+)Test`, UseRegex: true}, required: "func "},
+		{opts: Options{Pattern: `a?bcd`, UseRegex: true}, required: "bcd"},
+		{opts: Options{Pattern: `(?:xyz)+`, UseRegex: true}, required: "xyz"},
+		{opts: Options{Pattern: `(?:xyz)*q`, UseRegex: true}, required: "q"},
+		{opts: Options{Pattern: `(foo|bar)`, UseRegex: true}, whole: true},
+		{opts: Options{Pattern: `[0-9]{4}-`, UseRegex: true}, required: "-"},
+		{opts: Options{Pattern: `\d+`, UseRegex: true}, whole: true},
+		{opts: Options{Pattern: `\A\d`, UseRegex: true}},
+		{opts: Options{Pattern: `\d\z`, UseRegex: true}},
+		{opts: Options{Pattern: `(?-m)^\d`, UseRegex: true}},
+	} {
+		m, err := compileMatcher(tc.opts)
+		if err != nil {
+			t.Fatalf("compileMatcher(%+v) error = %v", tc.opts, err)
+		}
+		if string(m.required) != tc.required || m.fold != tc.fold || (m.whole != nil) != tc.whole {
+			t.Errorf("compileMatcher(%q, regex=%v, -i=%v) = required %q fold %v whole %v; want %q %v %v",
+				tc.opts.Pattern, tc.opts.UseRegex, tc.opts.IgnoreCase, m.required, m.fold, m.whole != nil, tc.required, tc.fold, tc.whole)
+		}
+	}
+}
+
+func TestContainsFoldASCII(t *testing.T) {
+	reference := func(s, needle []byte) bool {
+		lower := bytes.Map(func(r rune) rune {
+			if 'A' <= r && r <= 'Z' {
+				return r + 'a' - 'A'
+			}
+			return r
+		}, s)
+		return bytes.Contains(lower, needle)
+	}
+	for _, tc := range []struct {
+		s, needle string
+		want      bool
+	}{
+		{"", "", true},
+		{"abc", "", true},
+		{"", "a", false},
+		{"Hello World", "world", true},
+		{"HELLO", "hello", true},
+		{"hellx", "hello", false},
+		{"aaaaab", "aab", true},
+		{"AaAaAb", "aab", true},
+		{"ab", "abc", false},
+		{"x1-Y", "1-y", true},
+	} {
+		if got := containsFoldASCII([]byte(tc.s), []byte(tc.needle)); got != tc.want {
+			t.Errorf("containsFoldASCII(%q, %q) = %v, want %v", tc.s, tc.needle, got, tc.want)
+		}
+	}
+
+	// Against the reference on random text over a small alphabet, where
+	// partial matches and both cases of the first byte are common.
+	rng := rand.New(rand.NewPCG(1, 2))
+	alphabet := []byte("aAbB-\n")
+	random := func(n int) []byte {
+		b := make([]byte, n)
+		for i := range b {
+			b[i] = alphabet[rng.IntN(len(alphabet))]
+		}
+		return b
+	}
+	for range 5000 {
+		s := random(rng.IntN(40))
+		needle := bytes.ToLower(random(1 + rng.IntN(4)))
+		if got, want := containsFoldASCII(s, needle), reference(s, needle); got != want {
+			t.Fatalf("containsFoldASCII(%q, %q) = %v, want %v", s, needle, got, want)
+		}
 	}
 }
