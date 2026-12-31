@@ -21,8 +21,8 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@v3.5.0
         with:
-          client-id: ${{ secrets.HOMEBREW_APP_ID }}
-          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.HOMEBREW_TAP_RELEASER_CLIENT_ID }}
+          private-key: ${{ secrets.HOMEBREW_TAP_RELEASER_PRIVATE_KEY }}
           repositories: homebrew-xr
 
       - name: Set up Go
