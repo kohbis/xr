@@ -53,10 +53,11 @@ Environment:
   XR_OTEL_LOG_DETAILS
              set to 1 to record each process's full command line
   XR_JOBS    default for --jobs on the commands that have it (repo list,
-             repo sync, exec, search, diff, worktree list). -j on the command
-             line wins. Output is the same at any value. repo sync still
-             prompts, one repository at a time, unless -j is passed or the run
-             cannot prompt (--non-interactive, --json, no terminal)
+             repo sync, exec, search, diff, worktree list / prune, branch
+             prune). -j on the command line wins. Output is the same at any
+             value. repo sync still prompts, one repository at a time, unless
+             -j is passed or the run cannot prompt (--non-interactive, --json,
+             no terminal)
   XR_NO_GH   set to 1 to keep xr from running gh: the flags that read GitHub
              (worktree list --pr, worktree prune --pr-merged / --closed,
              branch prune --pr-merged / --closed, repo import --github) then

@@ -1231,3 +1231,205 @@ func TestTimed(t *testing.T) {
 		t.Error("timed() has no duration")
 	}
 }
+
+func TestPerRepo(t *testing.T) {
+	var entries []Entry
+	for _, branch := range []string{"a", "b", "c", "d"} {
+		for _, repo := range []string{"api", "web", "db"} {
+			entries = append(entries, Entry{Repo: repo, Branch: branch})
+		}
+	}
+
+	for _, jobs := range []int{1, 8} {
+		t.Run(fmt.Sprintf("jobs=%d", jobs), func(t *testing.T) {
+			var running, most atomic.Int32
+			active := map[string]*atomic.Int32{"api": {}, "web": {}, "db": {}}
+			var overlapped atomic.Bool
+			got := perRepo(jobs, entries, func(e Entry) string {
+				if active[e.Repo].Add(1) > 1 {
+					overlapped.Store(true)
+				}
+				defer active[e.Repo].Add(-1)
+				now := running.Add(1)
+				defer running.Add(-1)
+				for old := most.Load(); now > old && !most.CompareAndSwap(old, now); old = most.Load() {
+				}
+				time.Sleep(2 * time.Millisecond)
+				return e.Repo + "/" + e.Branch
+			})
+
+			if overlapped.Load() {
+				t.Error("two entries of one repository ran at once")
+			}
+			for i, e := range entries {
+				if want := e.Repo + "/" + e.Branch; got[i] != want {
+					t.Fatalf("result %d = %q, want %q (results out of entry order: %v)", i, got[i], want, got)
+				}
+			}
+			if jobs == 1 && most.Load() != 1 {
+				t.Errorf("jobs=1 ran %d entries at once, want 1", most.Load())
+			}
+			if jobs > 1 && most.Load() < 2 {
+				t.Error("jobs=8 never ran two repositories at once")
+			}
+		})
+	}
+}
+
+// addClonedRepo adds a repository cloned from its own bare remote, with one
+// commit on main, to m's config. It returns the repository and its clone.
+func addClonedRepo(t *testing.T, m *Manager, name string) (config.Repository, string) {
+	t.Helper()
+	seed := filepath.Join(m.Root, "seed-"+name)
+	initGitRepo(t, seed)
+	runGit(t, seed, "branch", "-M", "main")
+	remote := filepath.Join(m.Root, name+".git")
+	runGit(t, m.Root, "clone", "-q", "--bare", seed, remote)
+
+	clone := filepath.Join(m.reposDir(), name)
+	runGit(t, m.Root, "clone", "-q", remote, clone)
+	runGit(t, clone, "config", "user.email", "xr@test")
+	runGit(t, clone, "config", "user.name", "xr")
+	runGit(t, clone, "config", "commit.gpgsign", "false")
+
+	repo := config.Repository{Name: name, Path: name, Type: config.RepoTypeClone, Branch: "main"}
+	m.Config.Repositories = append(m.Config.Repositories, repo)
+	return repo, clone
+}
+
+// pushPullHead publishes branch as pull request number's head on the remote
+// of clone, then adds a review commit to that head from another clone, so the
+// head is not in clone until it is fetched. It returns the head.
+func pushPullHead(t *testing.T, m *Manager, repo, clone, branch string, number int) string {
+	t.Helper()
+	ref := fmt.Sprintf("refs/pull/%d/head", number)
+	runGit(t, clone, "push", "-q", "origin", "refs/heads/"+branch+":"+ref)
+	other := filepath.Join(m.Root, fmt.Sprintf("review-%s-%d", repo, number))
+	runGit(t, m.Root, "clone", "-q", filepath.Join(m.Root, repo+".git"), other)
+	runGit(t, other, "config", "user.email", "xr@test")
+	runGit(t, other, "config", "user.name", "xr")
+	runGit(t, other, "fetch", "-q", "origin", ref)
+	runGit(t, other, "checkout", "-q", "--detach", "FETCH_HEAD")
+	commitFile(t, other, "review.txt")
+	runGit(t, other, "push", "-q", "origin", "HEAD:"+ref)
+	return gitOutput(t, other, "rev-parse", "HEAD")
+}
+
+// worktree prune and branch prune give the same verdicts, and the same
+// outcomes in the same order, whatever Jobs is; with Jobs above 1 the
+// removals and deletions in one repository still all succeed.
+func TestPrune_JobsDoNotChangeResults(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not in PATH")
+	}
+	setup := func(t *testing.T) *Manager {
+		t.Helper()
+		m := New(t.TempDir(), &config.Config{Workspace: "./repos", Worktrees: "./worktrees"})
+		heads := map[string]*github.PullRequest{}
+		for i, name := range []string{"api", "web", "db"} {
+			repo, clone := addClonedRepo(t, m, name)
+			repos := []config.Repository{repo}
+			// Worktrees: squash-merged, unmerged, pull request merged with a
+			// head missing locally, pull request closed.
+			for _, b := range []string{"wt-merged", "wt-wip", "wt-pr", "wt-closed"} {
+				if _, err := m.Add(t.Context(), b, repos, AddOptions{Create: true}); err != nil {
+					t.Fatalf("Add(%s/%s) error = %v", name, b, err)
+				}
+				commitFile(t, m.PathFor(repo, b), b+".txt")
+			}
+			// Branches without a worktree, judged the same ways.
+			for _, b := range []string{"br-merged", "br-wip", "br-pr", "br-closed"} {
+				newBranch(t, clone, b)
+			}
+			for _, b := range []string{"wt-merged", "br-merged"} {
+				runGit(t, clone, "merge", "-q", "--squash", b)
+				runGit(t, clone, "commit", "-q", "-m", b)
+			}
+			runGit(t, clone, "push", "-q", "origin", "main")
+			runGit(t, clone, "fetch", "-q", "origin")
+			for j, b := range []string{"wt-pr", "br-pr"} {
+				number := 10*i + j + 1
+				heads[name+" "+b] = &github.PullRequest{Number: number, State: github.StateMerged, Head: pushPullHead(t, m, name, clone, b, number)}
+			}
+			for _, b := range []string{"wt-closed", "br-closed"} {
+				tip := gitOutput(t, clone, "rev-parse", "refs/heads/"+b)
+				heads[name+" "+b] = &github.PullRequest{Number: 100 + i, State: github.StateClosed, Head: tip}
+			}
+		}
+		m.FindPullRequest = func(_ context.Context, repoDir, branch string) (*github.PullRequest, error) {
+			return heads[filepath.Base(repoDir)+" "+branch], nil
+		}
+		return m
+	}
+	opts := FinishOptions{Merged: true, PRMerged: true, Closed: true}
+	outcomes := func(r *Result) []string {
+		var lines []string
+		for _, o := range r.Outcomes {
+			lines = append(lines, fmt.Sprintf("%s %s %s %v %s", o.Repo, o.Branch, o.Status, o.BranchDeleted, o.Detail))
+		}
+		return lines
+	}
+	run := func(t *testing.T, jobs int) (verdicts, removed, deleted, pruned []string) {
+		t.Helper()
+		m := setup(t)
+		m.Jobs = jobs
+
+		entries, err := m.List(t.Context(), m.Config.Repositories, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		finished, skipped, err := m.Finished(t.Context(), entries, opts)
+		if err != nil || len(skipped) != 0 {
+			t.Fatalf("Finished(worktrees) skipped = %+v, err = %v", skipped, err)
+		}
+		var worktrees []Entry
+		for _, f := range finished {
+			verdicts = append(verdicts, f.Entry.Repo+" "+f.Entry.Branch+" "+f.Reason)
+			worktrees = append(worktrees, f.Entry)
+		}
+		removed = outcomes(m.Remove(t.Context(), worktrees, RemoveOptions{DeleteBranch: true}))
+		pruned = outcomes(m.Prune(t.Context(), m.Config.Repositories, false))
+
+		branches, err := m.Branches(t.Context(), m.Config.Repositories, "br-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		finished, skipped, err = m.Finished(t.Context(), branches, opts)
+		if err != nil || len(skipped) != 0 {
+			t.Fatalf("Finished(branches) skipped = %+v, err = %v", skipped, err)
+		}
+		var done []Entry
+		for _, f := range finished {
+			verdicts = append(verdicts, f.Entry.Repo+" "+f.Entry.Branch+" "+f.Reason)
+			done = append(done, f.Entry)
+		}
+		deleted = outcomes(m.DeleteBranches(t.Context(), done, false))
+		return verdicts, removed, deleted, pruned
+	}
+
+	wantVerdicts, wantRemoved, wantDeleted, wantPruned := run(t, 1)
+	// Three of each kind in each of three repositories.
+	if len(wantVerdicts) != 18 {
+		t.Fatalf("sequential run judged %d finished, want 18: %v", len(wantVerdicts), wantVerdicts)
+	}
+	for _, line := range slices.Concat(wantRemoved, wantDeleted) {
+		if !strings.Contains(line, StatusRemoved+" true") && !strings.Contains(line, StatusDeleted+" false") {
+			t.Errorf("sequential run outcome %q, want removed with its branch, or deleted", line)
+		}
+	}
+
+	gotVerdicts, gotRemoved, gotDeleted, gotPruned := run(t, 8)
+	for _, c := range []struct {
+		name      string
+		got, want []string
+	}{
+		{"verdicts", gotVerdicts, wantVerdicts},
+		{"Remove", gotRemoved, wantRemoved},
+		{"DeleteBranches", gotDeleted, wantDeleted},
+		{"Prune", gotPruned, wantPruned},
+	} {
+		if !slices.Equal(c.got, c.want) {
+			t.Errorf("jobs=8 %s:\n%s\nwant:\n%s", c.name, strings.Join(c.got, "\n"), strings.Join(c.want, "\n"))
+		}
+	}
+}
