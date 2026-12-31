@@ -43,7 +43,10 @@ failures, so a run that only skips still exits 0.
 --clone-missing on large workspaces. Output stays grouped and ordered by
 repository, but each block appears only once that repository finishes. Because
 concurrent workers cannot share stdin, --jobs above 1 disables prompts: dirty
-repositories are skipped unless --allow-dirty or --yes is given.
+repositories are skipped unless --allow-dirty or --yes is given. A count from
+XR_JOBS keeps the prompts: a run that may still prompt syncs one repository at
+a time, and the count applies once nothing is left to ask (for example with
+--yes, --non-interactive, --json, or no terminal).
 
 Without arguments, syncs all repositories. Specify repo names to sync only those.
 
@@ -104,8 +107,9 @@ func runSync(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	// Concurrent workers cannot share stdin, so --jobs opts out of prompting the
-	// same way --non-interactive does.
-	if syncJobs > 1 {
+	// same way --non-interactive does. A count from XR_JOBS does not: it is only
+	// a default, and Sync runs sequentially while prompts are possible.
+	if syncJobs > 1 && cmd.Flags().Changed("jobs") {
 		shouldPrompt = false
 	}
 	// JSON goes to stdout, where a prompt would corrupt it.

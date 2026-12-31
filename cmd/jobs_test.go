@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 // Pins the wiring, not the rule: internal/parallel tests ValidateJobs itself.
@@ -52,4 +54,65 @@ func TestJobsFlagRejectedBelowOne(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestApplyJobsDefault(t *testing.T) {
+	newCmd := func(args ...string) (*cobra.Command, *int) {
+		t.Helper()
+		var jobs int
+		c := &cobra.Command{Use: "x"}
+		c.Flags().IntVarP(&jobs, "jobs", "j", 1, "")
+		if err := c.Flags().Parse(args); err != nil {
+			t.Fatalf("parse %v: %v", args, err)
+		}
+		return c, &jobs
+	}
+
+	t.Run("XR_JOBS sets the default without marking the flag changed", func(t *testing.T) {
+		t.Setenv("XR_JOBS", "6")
+		c, jobs := newCmd()
+		if err := applyJobsDefault(c); err != nil {
+			t.Fatalf("applyJobsDefault() error = %v", err)
+		}
+		if *jobs != 6 {
+			t.Fatalf("jobs = %d, want 6", *jobs)
+		}
+		if c.Flags().Changed("jobs") {
+			t.Fatal("jobs is marked changed; repo sync would then stop prompting")
+		}
+	})
+
+	t.Run("-j on the command line wins", func(t *testing.T) {
+		t.Setenv("XR_JOBS", "6")
+		c, jobs := newCmd("-j", "3")
+		if err := applyJobsDefault(c); err != nil {
+			t.Fatalf("applyJobsDefault() error = %v", err)
+		}
+		if *jobs != 3 {
+			t.Fatalf("jobs = %d, want 3", *jobs)
+		}
+	})
+
+	t.Run("unset keeps the flag default", func(t *testing.T) {
+		t.Setenv("XR_JOBS", "")
+		c, jobs := newCmd()
+		if err := applyJobsDefault(c); err != nil || *jobs != 1 {
+			t.Fatalf("applyJobsDefault() = %v, jobs = %d; want nil, 1", err, *jobs)
+		}
+	})
+
+	t.Run("invalid value is an error", func(t *testing.T) {
+		t.Setenv("XR_JOBS", "0")
+		c, _ := newCmd()
+		if err := applyJobsDefault(c); err == nil || !strings.Contains(err.Error(), "XR_JOBS") {
+			t.Fatalf("applyJobsDefault() error = %v, want it to name XR_JOBS", err)
+		}
+	})
+
+	t.Run("commands without --jobs ignore it", func(t *testing.T) {
+		t.Setenv("XR_JOBS", "bogus")
+		if err := applyJobsDefault(&cobra.Command{Use: "x"}); err != nil {
+			t.Fatalf("applyJobsDefault() error = %v, want nil", err)
+		}
+	})
 }

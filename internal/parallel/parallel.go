@@ -10,7 +10,10 @@ package parallel
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -133,4 +136,22 @@ func Run(n, jobs int, stdout, stderr io.Writer, fn func(i int, out, err io.Write
 		_, _ = io.Copy(stderr, &s.err)
 	}
 	wg.Wait()
+}
+
+// EnvJobs names the environment variable that sets the default of --jobs.
+const EnvJobs = "XR_JOBS"
+
+// JobsFromEnv reads the worker count that XR_JOBS asks for. ok is false when
+// the variable is unset or empty. A value that is not a whole number of at
+// least 1 is an error rather than a silent sequential run, as for --jobs.
+func JobsFromEnv(getenv func(string) string) (jobs int, ok bool, err error) {
+	v := strings.TrimSpace(getenv(EnvJobs))
+	if v == "" {
+		return 0, false, nil
+	}
+	jobs, err = strconv.Atoi(v)
+	if err != nil || jobs < 1 {
+		return 0, false, fmt.Errorf("%s must be a whole number of at least 1, got %q", EnvJobs, v)
+	}
+	return jobs, true, nil
 }

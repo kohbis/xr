@@ -187,3 +187,39 @@ func TestValidateJobs(t *testing.T) {
 		}
 	}
 }
+
+func TestJobsFromEnv(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		value   string
+		want    int
+		wantOK  bool
+		wantErr bool
+	}{
+		{value: "", want: 0, wantOK: false},
+		{value: "  ", want: 0, wantOK: false},
+		{value: "1", want: 1, wantOK: true},
+		{value: " 8 ", want: 8, wantOK: true},
+		{value: "0", wantErr: true},
+		{value: "-2", wantErr: true},
+		{value: "four", wantErr: true},
+		{value: "2.5", wantErr: true},
+	}
+	for _, tt := range tests {
+		getenv := func(name string) string {
+			if name == EnvJobs {
+				return tt.value
+			}
+			return ""
+		}
+		got, ok, err := JobsFromEnv(getenv)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("JobsFromEnv(%q) error = %v, wantErr %v", tt.value, err, tt.wantErr)
+			continue
+		}
+		if got != tt.want || ok != tt.wantOK {
+			t.Errorf("JobsFromEnv(%q) = %d, %v; want %d, %v", tt.value, got, ok, tt.want, tt.wantOK)
+		}
+	}
+}
