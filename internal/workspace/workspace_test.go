@@ -1507,3 +1507,115 @@ func TestSync_DurationAbsentOnlyForMissing(t *testing.T) {
 		t.Errorf("absent = %+v, want a skipped outcome without a duration", o)
 	}
 }
+
+// pullFixture clones a seeded origin and then adds a commit to origin, so a
+// pull of main has something to bring in. It returns the clone and the
+// commit the pull must reach.
+func pullFixture(t *testing.T) (clone, want string) {
+	t.Helper()
+	origin := seedGitRepo(t, filepath.Join(t.TempDir(), "origin"))
+	clone = filepath.Join(t.TempDir(), "clone")
+	runGit(t, filepath.Dir(clone), "clone", "-q", origin, clone)
+	runGit(t, clone, "config", "user.email", "xr@test")
+	runGit(t, clone, "config", "user.name", "xr")
+	if err := os.WriteFile(filepath.Join(origin, "g.txt"), []byte("more\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, origin, "add", "g.txt")
+	runGit(t, origin, "commit", "-q", "-m", "more", "--no-gpg-sign")
+	return clone, revParse(t, origin, "HEAD")
+}
+
+func revParse(t *testing.T, dir, rev string) string {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "rev-parse", rev).Output()
+	if err != nil {
+		t.Fatalf("git rev-parse %s in %s: %v", rev, dir, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestSync_UpdateBringsInOrigin(t *testing.T) {
+	clone, want := pullFixture(t)
+	root := filepath.Dir(clone)
+	cfg := &config.Config{
+		Workspace: ".",
+		Repositories: []config.Repository{
+			{Name: "clone", Path: "clone", Type: config.RepoTypeClone, Source: "unused", Branch: "main"},
+		},
+	}
+	ws := New(root, cfg)
+	ws.Printer = output.NewSyncPrinter(io.Discard, io.Discard)
+
+	result, err := ws.Sync(t.Context(), nil, SyncOptions{Fetch: true, Pull: true, Quiet: true})
+	if err != nil || result.Failed != 0 {
+		t.Fatalf("Sync() = %+v, %v; want no failure", result, err)
+	}
+	if got := revParse(t, clone, "HEAD"); got != want {
+		t.Errorf("HEAD = %s, want origin's %s", got, want)
+	}
+}
+
+// After a fetch, the pull must not reach origin again: it reads the
+// remote-tracking branch the fetch just updated.
+func TestPullBranch_AfterFetchDoesNotContactOrigin(t *testing.T) {
+	clone, want := pullFixture(t)
+	runGit(t, clone, "fetch", "-q", "origin")
+	runGit(t, clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+
+	repo := config.Repository{Name: "clone", Branch: "main"}
+	p := output.NewSyncPrinter(io.Discard, io.Discard)
+	if err := pullBranch(t.Context(), clone, repo, true, p); err != nil {
+		t.Fatalf("pullBranch() after fetch = %v; it contacted origin", err)
+	}
+	if got := revParse(t, clone, "HEAD"); got != want {
+		t.Errorf("HEAD = %s, want %s", got, want)
+	}
+
+	// Without a fetch first, the pull still goes to origin.
+	if err := pullBranch(t.Context(), clone, repo, false, p); err == nil {
+		t.Error("pullBranch() without fetch succeeded against a missing origin")
+	}
+}
+
+// A branch the fetch did not bring in is pulled from origin.
+func TestPullBranch_FallsBackToOriginWithoutTrackingBranch(t *testing.T) {
+	clone, want := pullFixture(t)
+	runGit(t, clone, "update-ref", "-d", "refs/remotes/origin/main")
+
+	repo := config.Repository{Name: "clone", Branch: "main"}
+	if err := pullBranch(t.Context(), clone, repo, true, output.NewSyncPrinter(io.Discard, io.Discard)); err != nil {
+		t.Fatalf("pullBranch() = %v", err)
+	}
+	if got := revParse(t, clone, "HEAD"); got != want {
+		t.Errorf("HEAD = %s, want %s", got, want)
+	}
+}
+
+// The pull is still a git pull, so pull.rebase decides how a local commit is
+// combined with origin's.
+func TestPullBranch_HonorsPullRebase(t *testing.T) {
+	clone, want := pullFixture(t)
+	if err := os.WriteFile(filepath.Join(clone, "local.txt"), []byte("local\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, clone, "add", "local.txt")
+	runGit(t, clone, "commit", "-q", "-m", "local", "--no-gpg-sign")
+	runGit(t, clone, "config", "pull.rebase", "true")
+	runGit(t, clone, "fetch", "-q", "origin")
+
+	repo := config.Repository{Name: "clone", Branch: "main"}
+	if err := pullBranch(t.Context(), clone, repo, true, output.NewSyncPrinter(io.Discard, io.Discard)); err != nil {
+		t.Fatalf("pullBranch() = %v", err)
+	}
+	if got := revParse(t, clone, "HEAD~1"); got != want {
+		t.Errorf("HEAD~1 = %s, want origin's %s (the local commit rebased onto it)", got, want)
+	}
+	out, err := exec.Command("git", "-C", clone, "rev-list", "--merges", "--count", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.TrimSpace(string(out)); n != "0" {
+		t.Errorf("%s merge commits, want 0 with pull.rebase=true", n)
+	}
+}
