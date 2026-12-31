@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/kohbis/xr/internal/interactive"
+	"github.com/kohbis/xr/internal/parallel"
 	wt "github.com/kohbis/xr/internal/worktree"
 	"github.com/spf13/cobra"
 )
@@ -18,6 +19,7 @@ var (
 	pruneDryRun       bool
 	pruneJSON         bool
 	pruneDeleteBranch bool
+	pruneJobs         int
 )
 
 var pruneCmd = &cobra.Command{
@@ -63,14 +65,25 @@ branch matches the glob, so cleaning up one task leaves the finished worktrees
 of other tasks in place. -b and --delete-branch need --merged, --pr-merged or
 --closed.
 
+--jobs works on several repositories at once: listing, judging, removing and
+'git worktree prune'. Within one repository the --merged checks run
+concurrently too. Removals, branch deletions and the pull request head checks
+of --pr-merged and --closed, which may fetch, run one at a time per
+repository, since they write to it. The confirmation is asked once, before
+anything is removed, and the output is the same at any value.
+
 Examples:
   xr worktree prune
   xr repo sync --update --prune && xr worktree prune --merged
   xr worktree prune --merged --pr-merged --closed --dry-run
   xr worktree prune --merged --pr-merged --closed -b 'feat-x*' --yes
-  xr worktree prune --merged --closed --delete-branch --yes`,
+  xr worktree prune --merged --closed --delete-branch --yes
+  xr worktree prune --merged --pr-merged -j 8 --dry-run`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := parallel.ValidateJobs(pruneJobs); err != nil {
+			return err
+		}
 		// Plain 'git worktree prune' is per repository, so -b alone would
 		// silently scope nothing.
 		removesFinished := pruneMerged || prunePRMerged || pruneClosed
@@ -84,6 +97,7 @@ Examples:
 		if err != nil {
 			return err
 		}
+		m.Jobs = pruneJobs
 		repos, err := m.SelectRepos(pruneRepos, pruneTags)
 		if err != nil {
 			return err
@@ -155,4 +169,5 @@ func init() {
 	pruneCmd.Flags().BoolVar(&pruneDeleteBranch, "delete-branch", false, "also delete the local branch of each removed worktree")
 	pruneCmd.Flags().BoolVar(&pruneDryRun, "dry-run", false, "preview only, remove nothing")
 	pruneCmd.Flags().BoolVar(&pruneJSON, "json", false, "output in JSON format")
+	pruneCmd.Flags().IntVarP(&pruneJobs, "jobs", "j", 1, "number of repositories, and checks, to run concurrently")
 }

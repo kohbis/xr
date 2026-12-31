@@ -6,6 +6,7 @@ import (
 	"github.com/kohbis/xr/cmd/worktree"
 	"github.com/kohbis/xr/internal/config"
 	"github.com/kohbis/xr/internal/interactive"
+	"github.com/kohbis/xr/internal/parallel"
 	wt "github.com/kohbis/xr/internal/worktree"
 	"github.com/spf13/cobra"
 )
@@ -19,6 +20,7 @@ var (
 	pruneClosed   bool
 	pruneDryRun   bool
 	pruneJSON     bool
+	pruneJobs     int
 )
 
 var pruneCmd = &cobra.Command{
@@ -53,13 +55,23 @@ origin is not on GitHub is skipped.
 Deleting requires confirmation or --yes. With -b, only branches matching the
 glob are considered.
 
+--jobs works on several repositories at once. Within one repository the
+--merged checks run concurrently too. Branch deletions and the pull request
+head checks of --pr-merged and --closed, which may fetch, run one at a time
+per repository, since they write to it. The confirmation is asked once, before
+anything is deleted, and the output is the same at any value.
+
 Examples:
   xr repo sync --update --prune
   xr branch prune --merged --pr-merged --closed --dry-run
   xr branch prune --merged --pr-merged --closed --yes
-  xr branch prune --merged -b 'feat-x*' --yes`,
+  xr branch prune --merged -b 'feat-x*' --yes
+  xr branch prune --merged --pr-merged -j 8 --dry-run`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := parallel.ValidateJobs(pruneJobs); err != nil {
+			return err
+		}
 		if !pruneMerged && !prunePRMerged && !pruneClosed {
 			return fmt.Errorf("branch prune needs --merged, --pr-merged or --closed")
 		}
@@ -68,6 +80,7 @@ Examples:
 			return err
 		}
 		m := wt.New(cfg.Root(), cfg)
+		m.Jobs = pruneJobs
 		repos, err := m.SelectRepos(pruneRepos, pruneTags)
 		if err != nil {
 			return err
@@ -126,4 +139,5 @@ func init() {
 	pruneCmd.Flags().BoolVar(&pruneClosed, "closed", false, "delete branches whose pull request was closed without merging (uses gh)")
 	pruneCmd.Flags().BoolVar(&pruneDryRun, "dry-run", false, "preview only, delete nothing")
 	pruneCmd.Flags().BoolVar(&pruneJSON, "json", false, "output in JSON format")
+	pruneCmd.Flags().IntVarP(&pruneJobs, "jobs", "j", 1, "number of repositories, and checks, to run concurrently")
 }

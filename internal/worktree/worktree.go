@@ -39,8 +39,12 @@ type Manager struct {
 	// repository at repoDir. Nil means github.LatestPullRequestFor; tests set it
 	// to avoid running gh.
 	FindPullRequest func(ctx context.Context, repoDir, branch string) (*github.PullRequest, error)
-	// Jobs is how many repositories List reads, and how many pull requests
-	// AttachPullRequests looks up, at once. Values below 2 do one at a time.
+	// Jobs is how many repositories, or entries, are worked on at once: List,
+	// Branches and Prune read that many repositories, AttachPullRequests looks
+	// up that many pull requests, and Finished checks that many entries. Remove
+	// and DeleteBranches work on that many repositories, one entry at a time
+	// within each (see perRepo). Values below 2 do one at a time, and results
+	// are in the same order either way.
 	Jobs int
 }
 
@@ -227,34 +231,84 @@ func (m *Manager) Branches(ctx context.Context, repos []config.Repository, branc
 		return nil, err
 	}
 
+	type listed struct {
+		entries []Entry
+		err     error
+	}
+	results := parallel.Results(len(repos), m.Jobs, func(i int) listed {
+		entries, err := m.repoBranches(ctx, repos[i], branchPattern)
+		return listed{entries, err}
+	})
+
 	var entries []Entry
-	for _, repo := range repos {
-		dir, err := m.RepoDir(repo)
-		if err != nil {
+	for _, r := range results {
+		if r.err != nil {
+			return nil, r.err
+		}
+		entries = append(entries, r.entries...)
+	}
+	return entries, nil
+}
+
+// repoBranches is Branches for one repository; one that is not available in
+// the workspace has none.
+func (m *Manager) repoBranches(ctx context.Context, repo config.Repository, branchPattern string) ([]Entry, error) {
+	dir, err := m.RepoDir(repo)
+	if err != nil {
+		return nil, nil
+	}
+	keep, err := keptBranches(ctx, dir, repo)
+	if err != nil {
+		return nil, fmt.Errorf("listing branches of %s: %w", repo.Name, err)
+	}
+	branches, err := git.LocalBranches(ctx, dir)
+	if err != nil {
+		return nil, fmt.Errorf("listing branches of %s: %w", repo.Name, err)
+	}
+	var entries []Entry
+	for _, b := range branches {
+		if keep[b.Name] {
 			continue
 		}
-		keep, err := keptBranches(ctx, dir, repo)
+		ok, err := matchBranch(branchPattern, b.Name)
 		if err != nil {
-			return nil, fmt.Errorf("listing branches of %s: %w", repo.Name, err)
+			return nil, err
 		}
-		branches, err := git.LocalBranches(ctx, dir)
-		if err != nil {
-			return nil, fmt.Errorf("listing branches of %s: %w", repo.Name, err)
-		}
-		for _, b := range branches {
-			if keep[b.Name] {
-				continue
-			}
-			ok, err := matchBranch(branchPattern, b.Name)
-			if err != nil {
-				return nil, err
-			}
-			if ok {
-				entries = append(entries, Entry{Repo: repo.Name, Branch: b.Name, Head: b.Head})
-			}
+		if ok {
+			entries = append(entries, Entry{Repo: repo.Name, Branch: b.Name, Head: b.Head})
 		}
 	}
 	return entries, nil
+}
+
+// perRepo calls fn for each of entries and returns the results in the order of
+// entries. The entries of one repository run one after another, and different
+// repositories run concurrently, up to jobs at once. It is for work that
+// writes to the repository (deleting a branch, removing a worktree, fetching):
+// two such git commands in one repository at the same time can fail on its
+// locks, which work in different repositories never shares.
+func perRepo[T any](jobs int, entries []Entry, fn func(e Entry) T) []T {
+	var groups [][]int
+	groupOf := map[string]int{}
+	for i, e := range entries {
+		g, ok := groupOf[e.Repo]
+		if !ok {
+			g = len(groups)
+			groupOf[e.Repo] = g
+			groups = append(groups, nil)
+		}
+		groups[g] = append(groups[g], i)
+	}
+
+	results := make([]T, len(entries))
+	// Each group writes only to the indexes of its own entries.
+	parallel.Results(len(groups), jobs, func(g int) struct{} {
+		for _, i := range groups[g] {
+			results[i] = fn(entries[i])
+		}
+		return struct{}{}
+	})
+	return results
 }
 
 // keptBranches returns the branches of the repository at dir that Branches
@@ -660,11 +714,9 @@ type RemoveOptions struct {
 func (m *Manager) Remove(ctx context.Context, entries []Entry, opts RemoveOptions) *Result {
 	dirByRepo := m.repoDirs(m.Config.Repositories)
 
-	result := &Result{}
-	for _, entry := range entries {
-		result.Outcomes = append(result.Outcomes, timed(ctx, entry.Repo, func(ctx context.Context) Outcome { return m.removeOne(ctx, entry, dirByRepo, opts) }))
-	}
-	return result
+	return &Result{Outcomes: perRepo(m.Jobs, entries, func(entry Entry) Outcome {
+		return timed(ctx, entry.Repo, func(ctx context.Context) Outcome { return m.removeOne(ctx, entry, dirByRepo, opts) })
+	})}
 }
 
 func (m *Manager) removeOne(ctx context.Context, entry Entry, dirByRepo map[string]string, opts RemoveOptions) Outcome {
@@ -712,9 +764,8 @@ func (m *Manager) removeOne(ctx context.Context, entry Entry, dirByRepo map[stri
 func (m *Manager) DeleteBranches(ctx context.Context, entries []Entry, dryRun bool) *Result {
 	dirByRepo := m.repoDirs(m.Config.Repositories)
 
-	result := &Result{}
-	for _, entry := range entries {
-		result.Outcomes = append(result.Outcomes, timed(ctx, entry.Repo, func(ctx context.Context) Outcome {
+	return &Result{Outcomes: perRepo(m.Jobs, entries, func(entry Entry) Outcome {
+		return timed(ctx, entry.Repo, func(ctx context.Context) Outcome {
 			outcome := Outcome{Repo: entry.Repo, Branch: entry.Branch}
 			dir, ok := dirByRepo[entry.Repo]
 			switch {
@@ -733,19 +784,16 @@ func (m *Manager) DeleteBranches(ctx context.Context, entries []Entry, dryRun bo
 				}
 			}
 			return outcome
-		}))
-	}
-	return result
+		})
+	})}
 }
 
 // Prune drops administrative entries for worktrees whose directory has been
 // deleted outside of git.
 func (m *Manager) Prune(ctx context.Context, repos []config.Repository, dryRun bool) *Result {
-	result := &Result{}
-	for _, repo := range repos {
-		result.Outcomes = append(result.Outcomes, timed(ctx, repo.Name, func(ctx context.Context) Outcome { return m.pruneOne(ctx, repo, dryRun) }))
-	}
-	return result
+	return &Result{Outcomes: parallel.Results(len(repos), m.Jobs, func(i int) Outcome {
+		return timed(ctx, repos[i].Name, func(ctx context.Context) Outcome { return m.pruneOne(ctx, repos[i], dryRun) })
+	})}
 }
 
 func (m *Manager) pruneOne(ctx context.Context, repo config.Repository, dryRun bool) Outcome {
@@ -879,16 +927,29 @@ func (m *Manager) mergedEntries(ctx context.Context, entries []Entry) (merged []
 	dirByRepo := m.repoDirs(repos)
 	targets := map[string]string{}
 
-	for _, repo := range repos {
+	type resolved struct {
+		target    string
+		available bool
+		err       error
+	}
+	defaults := parallel.Results(len(repos), m.Jobs, func(i int) resolved {
+		repo := repos[i]
 		dir, ok := dirByRepo[repo.Name]
 		if !ok {
-			continue
+			return resolved{}
 		}
 		var target string
 		err := inRepo(ctx, repo.Name, "", func(ctx context.Context) (err error) {
 			target, err = git.RemoteDefaultRef(ctx, dir, repo.Branch)
 			return err
 		})
+		return resolved{target: target, available: true, err: err}
+	})
+	for i, repo := range repos {
+		if !defaults[i].available {
+			continue
+		}
+		target, err := defaults[i].target, defaults[i].err
 		if err != nil {
 			return nil, nil, fmt.Errorf("resolving default branch of %s: %w", repo.Name, err)
 		}
@@ -903,23 +964,33 @@ func (m *Manager) mergedEntries(ctx context.Context, entries []Entry) (merged []
 		targets[repo.Name] = target
 	}
 
-	for _, entry := range entries {
+	// The check only reads the repository (its throwaway commit is an object
+	// git writes atomically), so entries of one repository run concurrently too.
+	type checked struct {
+		merged bool
+		err    error
+	}
+	checks := parallel.Results(len(entries), m.Jobs, func(i int) checked {
+		entry := entries[i]
 		if entry.Branch == "" {
-			continue
+			return checked{}
 		}
 		target, ok := targets[entry.Repo]
 		if !ok || strings.TrimPrefix(target, "refs/remotes/origin/") == entry.Branch {
-			continue
+			return checked{}
 		}
 		var isMerged bool
 		err := inRepo(ctx, entry.Repo, entry.Branch, func(ctx context.Context) (err error) {
 			isMerged, err = git.BranchMerged(ctx, dirByRepo[entry.Repo], entry.Branch, target)
 			return err
 		})
-		if err != nil {
+		return checked{merged: isMerged, err: err}
+	})
+	for i, entry := range entries {
+		if err := checks[i].err; err != nil {
 			return nil, nil, fmt.Errorf("checking whether %s/%s is merged: %w", entry.Repo, entry.Branch, err)
 		}
-		if isMerged {
+		if checks[i].merged {
 			merged = append(merged, entry)
 		}
 	}
@@ -954,24 +1025,37 @@ func (m *Manager) pullRequestFinished(ctx context.Context, entries []Entry, stat
 		reported[key] = true
 		skipped = append(skipped, Outcome{Repo: repo, Status: StatusSkipped, Detail: detail})
 	}
-	for _, e := range entries {
-		if e.PRError != "" {
-			skip(e.Repo, "pull request lookup failed: "+e.PRError)
-			continue
-		}
-		if e.PR == nil || !slices.Contains(states, e.PR.State) {
-			continue
+	// The check may fetch the pull request's head, so it goes through perRepo.
+	type checked struct {
+		ran       bool
+		contained bool
+		err       error
+	}
+	checks := perRepo(m.Jobs, entries, func(e Entry) checked {
+		if e.PRError != "" || e.PR == nil || !slices.Contains(states, e.PR.State) {
+			return checked{}
 		}
 		var contained bool
 		err := inRepo(ctx, e.Repo, e.Branch, func(ctx context.Context) (err error) {
 			contained, err = git.ContainedInPullHead(ctx, dirByRepo[e.Repo], e.Head, e.PR.Number, e.PR.Head)
 			return err
 		})
-		if err != nil {
-			skip(e.Repo, fmt.Sprintf("pull request #%d head not available: %v", e.PR.Number, err))
+		return checked{ran: true, contained: contained, err: err}
+	})
+	for i, e := range entries {
+		if e.PRError != "" {
+			skip(e.Repo, "pull request lookup failed: "+e.PRError)
 			continue
 		}
-		if contained {
+		c := checks[i]
+		if !c.ran {
+			continue
+		}
+		if c.err != nil {
+			skip(e.Repo, fmt.Sprintf("pull request #%d head not available: %v", e.PR.Number, c.err))
+			continue
+		}
+		if c.contained {
 			finished = append(finished, e)
 		}
 	}
