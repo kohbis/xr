@@ -32,17 +32,18 @@ var searchCmd = &cobra.Command{
 	Use:     "search <pattern>",
 	Short:   "Search across all repositories",
 	GroupID: "cross",
-	Long: `Search for a pattern across all repositories in the workspace.
-Uses ripgrep if available, falls back to built-in grep.
+	Long: `Search for a pattern across all repositories in the workspace. The pattern
+is a fixed string, or with --regex a regular expression in Go's RE2 syntax
+(https://golang.org/s/re2syntax), matched against each line.
 
 In a git repository, ignored files are not searched, and neither is the inside of
 a submodule: add its repository to repos.yaml to search it. A directory that git
 does not manage is searched whole.
 
 --jobs searches several repositories at once. Results are reported in
-repos.yaml order regardless, so concurrency does not change the output. With
-ripgrep installed the gain is smaller, since each search is already
-multi-threaded.
+repos.yaml order regardless, so concurrency does not change the output. The
+files of each repository are already searched concurrently, so the gain is
+largest with many small repositories.
 
 --worktree searches worktrees instead of the workspace checkouts: those of the
 selected repositories whose branch matches the glob, as listed by
@@ -60,8 +61,7 @@ disk, without checking it out. origin/HEAD is the default branch of each
 repository, whatever it is called. origin is as of the last fetch: run
 'xr exec -- git fetch origin' first for its current state. Symbolic links and
 submodules are not searched, and a repository that does not have the revision is
-reported as failed. The built-in engine always does this search, even with
-ripgrep installed.
+reported as failed.
 
 -l prints the files with matches instead of the matching lines. With --json they
 are in data.files, with the number of matching lines of each, instead of

@@ -32,7 +32,7 @@ source <(xr completion zsh)
 
 ## Prerequisites
 
-`xr` shells out to `git` and `diff` (both required) and, optionally, `rg` and `gh`. Without ripgrep, `xr search` uses a built-in fallback and returns the same results. `gh` is used only by the flags that read GitHub (such as `xr worktree list --pr`), which fail without it or when `XR_NO_GH=1` is set. After install, `xr doctor` reports what is missing.
+`xr` shells out to `git` and `diff` (both required) and, optionally, `gh`. `xr search` is built in and needs no other tool. `gh` is used only by the flags that read GitHub (such as `xr worktree list --pr`), which fail without it or when `XR_NO_GH=1` is set. After install, `xr doctor` reports what is missing.
 
 ## Setup
 
@@ -83,7 +83,7 @@ Global flags (`--config`, `--no-color`, `--non-interactive`, `--yes`) are listed
 
 ## Tracing with OpenTelemetry
 
-xr exports traces when `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is set, and does nothing different otherwise. Each command is a span. Where a command works on one repository at a time, that repository is a child span, and the `git`, `gh`, `rg`, `diff` or `xr exec` process run for it is a span under it. `worktree prune` and `branch prune` add one `repo <name>` span per worktree or branch they check, with `xr.worktree.branch` set, and `worktree list --pr` one per branch whose pull request it looks up. A process that belongs to no repository (some `diff` modes, `doctor`, `repo list`, `tree`, listing worktrees and branches, and resolving targets) sits directly under the command span. If the caller sets `TRACEPARENT`, xr's spans join the caller's trace, and `xr exec` passes the process span of the command it runs on to that command.
+xr exports traces when `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is set, and does nothing different otherwise. Each command is a span. Where a command works on one repository at a time, that repository is a child span, and the `git`, `gh`, `diff` or `xr exec` process run for it is a span under it. `worktree prune` and `branch prune` add one `repo <name>` span per worktree or branch they check, with `xr.worktree.branch` set, and `worktree list --pr` one per branch whose pull request it looks up. A process that belongs to no repository (some `diff` modes, `doctor`, `repo list`, `tree`, listing worktrees and branches, and resolving targets) sits directly under the command span. If the caller sets `TRACEPARENT`, xr's spans join the caller's trace, and `xr exec` passes the process span of the command it runs on to that command.
 
 xr reads the `OTEL_*` variables, or, if any `XR_OTEL_*` variable is set, only the `XR_OTEL_*` ones (so a vendor's `OTEL_EXPORTER_OTLP_HEADERS` never goes to xr's endpoint). In a shell or CI, set the standard names:
 
@@ -108,7 +108,7 @@ To see where an agent's `Bash: xr ...` time went, turn on Claude Code's tracing 
 
 Only OTLP over HTTP is supported (`http/json` or `http/protobuf` are both sent as JSON). If `OTEL_TRACES_EXPORTER=otlp` is set and the protocol is `grpc` (or not one xr knows), xr prints a warning and exports nothing; without `OTEL_TRACES_EXPORTER` it stays silent, so `OTEL_*` variables set for other tools cost no stderr line. A failed export prints one line to stderr and never changes the exit status or `--json` output. The export times out after 3 seconds (`OTEL_EXPORTER_OTLP_TIMEOUT`, in milliseconds, overrides it) and does not follow redirects.
 
-A process span is named after its program, plus the subcommand for `git` and `gh` (`git fetch`, `gh pr`); arguments are never in the name. Set `XR_OTEL_LOG_DETAILS=1` to record each process's full command line, which may hold secrets. Each process span records `process.exit.code`, except one whose process never started or was killed by a signal; an exit code the command uses as an answer (`diff` 1, `rg` 1, `git merge-base --is-ancestor` 1) is not an error.
+A process span is named after its program, plus the subcommand for `git` and `gh` (`git fetch`, `gh pr`); arguments are never in the name. Set `XR_OTEL_LOG_DETAILS=1` to record each process's full command line, which may hold secrets. Each process span records `process.exit.code`, except one whose process never started or was killed by a signal; an exit code the command uses as an answer (`diff` 1, `git merge-base --is-ancestor` 1) is not an error.
 
 A TraceQL query for the repositories that failed:
 

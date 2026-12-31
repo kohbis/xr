@@ -110,7 +110,7 @@ func (s *Span) End(err error) {
 // hold patterns, headers or tokens. They are recorded only when Details is on.
 //
 // The real exit code is always recorded. A non-zero exit is an error unless its
-// code is in okCodes, for programs that answer by exit status (diff 1, rg 1).
+// code is in okCodes, for programs that answer by exit status (diff 1, git merge-base --is-ancestor 1).
 func StartProcess(ctx context.Context, c *exec.Cmd, okCodes ...int) (context.Context, func(err error)) {
 	t, _ := ctx.Value(tracerKey).(*Tracer)
 	if t == nil {

@@ -13,7 +13,7 @@ import (
 	"github.com/kohbis/xr/internal/parallel"
 )
 
-// matcher is opts.Pattern as the builtin engine matches it. line decides
+// matcher is opts.Pattern as search matches it. line decides
 // whether one line matches, and is what results are built from. The rest are
 // faster tests that never reject a line, or a file, that line matches, so
 // checking them first changes no result:
@@ -26,8 +26,8 @@ import (
 //     ^ and $ matching at line boundaries: a file it does not match has no
 //     matching line.
 //
-// Go's regexp is several times slower than ripgrep's engine, so these keep it
-// to the lines that can match.
+// Go's regexp is slow next to a byte scan, so these keep it to the lines that
+// can match.
 type matcher struct {
 	line     *regexp.Regexp
 	required []byte
@@ -231,17 +231,17 @@ func anchoredToText(pattern string) bool {
 	return walk(re)
 }
 
-// builtinWorkers is how many files of one repository the builtin engine reads
-// and searches at once, like ripgrep's threads.
-var builtinWorkers = runtime.GOMAXPROCS(0)
+// fileWorkers is how many files of one repository are read and searched at
+// once.
+var fileWorkers = runtime.GOMAXPROCS(0)
 
-func searchBuiltin(repoName, repoPath string, files []string, opts Options) ([]Match, error) {
+func searchFiles(repoName, repoPath string, files []string, opts Options) ([]Match, error) {
 	m, err := compileMatcher(opts)
 	if err != nil {
 		return nil, err
 	}
 
-	perFile := parallel.Results(len(files), builtinWorkers, func(i int) []Match {
+	perFile := parallel.Results(len(files), fileWorkers, func(i int) []Match {
 		rel := files[i]
 		fileMatches, err := searchFile(repoName, rel, filepath.Join(repoPath, filepath.FromSlash(rel)), m, opts.Context)
 		if err != nil {
@@ -265,8 +265,7 @@ func searchFile(repoName, rel, filePath string, m *matcher, contextLines int) ([
 }
 
 // searchContent returns the matches in the content of one file, along with the
-// requested context lines. Binary files are skipped, matching what ripgrep
-// reports for them.
+// requested context lines. Binary files are skipped.
 func searchContent(repoName, rel string, content []byte, m *matcher, contextLines int) []Match {
 	if isBinary(content) || !m.mayMatch(content) {
 		return nil

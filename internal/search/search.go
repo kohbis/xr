@@ -3,14 +3,9 @@ package search
 import (
 	"cmp"
 	"context"
-	"errors"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/kohbis/xr/internal/config"
@@ -121,13 +116,11 @@ func Search(ctx context.Context, cfg *config.Config, wsDir string, opts Options)
 }
 
 // searchRepoFunc is the per-repository search Search runs. It is a variable so
-// tests can drive the failure path, the way isRipgrepAvailable lets them drive
-// the engine choice.
+// tests can drive the failure path.
 var searchRepoFunc = searchRepo
 
-// searchRepo searches one repository with whichever engine is available. Both
-// engines are given the same file list, so the results do not depend on
-// ripgrep being installed.
+// searchRepo searches one repository: the files git knows about in its working
+// tree, or the files of opts.Rev.
 func searchRepo(ctx context.Context, repoName, repoPath string, opts Options) ([]Match, error) {
 	if opts.Rev != "" {
 		matches, err := searchRev(ctx, repoName, repoPath, opts)
@@ -141,19 +134,11 @@ func searchRepo(ctx context.Context, repoName, repoPath string, opts Options) ([
 	if len(files) == 0 {
 		return nil, nil
 	}
-	var matches []Match
-	if isRipgrepAvailable() {
-		matches, err = searchWithRipgrep(ctx, repoName, repoPath, files, opts)
-	} else {
-		matches, err = searchBuiltin(repoName, repoPath, files, opts)
-	}
+	matches, err := searchFiles(repoName, repoPath, files, opts)
 	if err != nil {
 		return nil, err
 	}
-
-	// ripgrep searches the batch in parallel and reports files in whatever
-	// order the workers finish, so order the results here. Both engines then
-	// produce the same sequence, and repeated runs produce it identically.
+	// Ordered by path, as --rev is, whatever order git listed the files in.
 	sortMatches(matches)
 	return matches, nil
 }
@@ -167,9 +152,9 @@ func sortMatches(matches []Match) {
 	})
 }
 
-// searchRev searches the files of the commit opts.Rev names. It always uses the
-// builtin engine: ripgrep cannot read git objects, and git grep has its own
-// regular expression syntax.
+// searchRev searches the files of the commit opts.Rev names, read from git
+// rather than the working tree. git grep is not used: it has its own regular
+// expression syntax.
 func searchRev(ctx context.Context, repoName, repoPath string, opts Options) ([]Match, error) {
 	m, err := compileMatcher(opts)
 	if err != nil {
@@ -197,161 +182,6 @@ func searchRev(ctx context.Context, repoName, repoPath string, opts Options) ([]
 		return nil, err
 	}
 	return matches, nil
-}
-
-// isRipgrepAvailable reports whether the ripgrep binary can be used. It is a
-// variable so tests can exercise both engines on the same fixture.
-var isRipgrepAvailable = func() bool {
-	_, err := exec.LookPath("rg")
-	return err == nil
-}
-
-// Field separators handed to ripgrep in place of ":" and "-". Both are
-// characters that cannot occur in a path or in a line of text, so the output
-// parses unambiguously no matter what the file names or matches contain.
-const (
-	ripgrepMatchSep   = "\x1f"
-	ripgrepContextSep = "\x1e"
-)
-
-// ripgrepArgvBudget caps the bytes of file paths passed to one ripgrep call,
-// well below the system limit on argument size, so a repository with many
-// files is searched in several batches rather than failing to start.
-const ripgrepArgvBudget = 64 << 10
-
-func searchWithRipgrep(ctx context.Context, repoName, repoPath string, files []string, opts Options) ([]Match, error) {
-	base := []string{
-		"--line-number",
-		"--with-filename",
-		"--no-heading",
-		"--color=never",
-		"--field-match-separator=" + ripgrepMatchSep,
-		"--field-context-separator=" + ripgrepContextSep,
-	}
-	if opts.IgnoreCase {
-		base = append(base, "--ignore-case")
-	}
-	if opts.Context > 0 {
-		base = append(base, fmt.Sprintf("--context=%d", opts.Context))
-	}
-	if !opts.UseRegex {
-		base = append(base, "--fixed-strings")
-	}
-	// -e keeps a pattern that starts with a dash from being read as a flag.
-	base = append(base, "-e", opts.Pattern, "--")
-
-	var matches []Match
-	for _, batch := range batchFiles(files, ripgrepArgvBudget) {
-		out, err := runRipgrep(ctx, repoPath, base, batch)
-		if err != nil {
-			// One file it cannot read fails the whole batch, where the builtin
-			// engine skips the file. Files are only opened to check once that
-			// happened: doing it for every search is slow.
-			readable := slices.DeleteFunc(slices.Clone(batch), func(rel string) bool {
-				return !isReadable(filepath.Join(repoPath, filepath.FromSlash(rel)))
-			})
-			if len(readable) == len(batch) {
-				return nil, err
-			}
-			if len(readable) == 0 {
-				continue // without paths ripgrep would search the directory
-			}
-			if out, err = runRipgrep(ctx, repoPath, base, readable); err != nil {
-				return nil, err
-			}
-		}
-		matches = append(matches, parseRipgrepOutput(repoName, string(out))...)
-	}
-	return matches, nil
-}
-
-// runRipgrep returns what ripgrep prints for files, which is nothing when none
-// of them matches.
-func runRipgrep(ctx context.Context, repoPath string, args, files []string) ([]byte, error) {
-	cmd := exec.Command("rg", slices.Concat(args, files)...)
-	// Paths are relative, so ripgrep reports them relative too.
-	cmd.Dir = repoPath
-	_, end := telemetry.StartProcess(ctx, cmd, 1) // 1: no match
-	out, err := cmd.Output()
-	end(err)
-	var exitErr *exec.ExitError
-	if err != nil && (!errors.As(err, &exitErr) || exitErr.ExitCode() != 1) {
-		return nil, fmt.Errorf("ripgrep: %w", err)
-	}
-	return out, nil
-}
-
-func isReadable(p string) bool {
-	f, err := os.Open(p)
-	if err != nil {
-		return false
-	}
-	_ = f.Close()
-	return true
-}
-
-// batchFiles splits paths into groups whose combined length stays within
-// budget, so each ripgrep invocation has a bounded argument list.
-func batchFiles(files []string, budget int) [][]string {
-	var batches [][]string
-	var current []string
-	size := 0
-	for _, f := range files {
-		// A single path longer than the budget still has to go somewhere.
-		if len(current) > 0 && size+len(f)+1 > budget {
-			batches = append(batches, current)
-			current, size = nil, 0
-		}
-		current = append(current, f)
-		size += len(f) + 1
-	}
-	if len(current) > 0 {
-		batches = append(batches, current)
-	}
-	return batches
-}
-
-// parseRipgrepOutput turns ripgrep's output into matches. Each line is
-// "path SEP line SEP content", with the separator saying whether it is a match
-// or a context line. Anything else — the "--" between context groups, or the
-// note ripgrep prints for a binary file — does not have that shape and is
-// dropped.
-func parseRipgrepOutput(repoName, out string) []Match {
-	var matches []Match
-	for _, line := range strings.Split(out, "\n") {
-		if line == "" {
-			continue
-		}
-		m, ok := parseRipgrepLine(repoName, line)
-		if !ok {
-			continue
-		}
-		matches = append(matches, m)
-	}
-	return matches
-}
-
-func parseRipgrepLine(repoName, line string) (Match, bool) {
-	sep, isContext := ripgrepMatchSep, false
-	if !strings.Contains(line, ripgrepMatchSep) {
-		sep, isContext = ripgrepContextSep, true
-	}
-
-	parts := strings.SplitN(line, sep, 3)
-	if len(parts) < 3 {
-		return Match{}, false
-	}
-	lineNum, err := strconv.Atoi(parts[1])
-	if err != nil {
-		return Match{}, false
-	}
-	return Match{
-		Repo:      repoName,
-		File:      parts[0],
-		Line:      lineNum,
-		Content:   parts[2],
-		IsContext: isContext,
-	}, true
 }
 
 // searchStatus is the repository's status in --json output.

@@ -31,7 +31,7 @@ Define repositories in repos.yaml and use xr to search, view, and compare across
 Environment:
   OTEL_EXPORTER_OTLP_ENDPOINT
              set to export traces: xr records one span per command, per
-             repository and per git / gh / rg / diff / exec process. The other
+             repository and per git / gh / diff / exec process. The other
              OTEL_* variables for traces are honored (OTEL_EXPORTER_OTLP_TRACES_ENDPOINT,
              _HEADERS, _TIMEOUT, OTEL_SERVICE_NAME, OTEL_RESOURCE_ATTRIBUTES,
              OTEL_SDK_DISABLED). A failed export prints one line to stderr and
