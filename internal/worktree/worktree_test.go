@@ -1070,6 +1070,40 @@ func TestBranches(t *testing.T) {
 	}
 }
 
+// Branches reports each branch's upstream and how it compares with it.
+func TestBranches_Upstream(t *testing.T) {
+	m, repo, clone := setupClonedRepo(t)
+	newBranch(t, clone, "pushed")
+	newBranch(t, clone, "deleted")
+	runGit(t, clone, "push", "-q", "-u", "origin", "pushed", "deleted")
+	runGit(t, clone, "checkout", "-q", "pushed")
+	commitFile(t, clone, "ahead.txt")
+	runGit(t, clone, "checkout", "-q", "main")
+	runGit(t, clone, "push", "-q", "origin", "--delete", "deleted")
+	newBranch(t, clone, "unpushed")
+
+	got, err := m.Branches(t.Context(), []config.Repository{repo}, "")
+	if err != nil {
+		t.Fatalf("Branches() error = %v", err)
+	}
+	type view struct {
+		branch, status, upstream string
+		gone                     bool
+	}
+	var views []view
+	for _, e := range got {
+		views = append(views, view{e.Branch, e.Status, e.Upstream, e.UpstreamGone})
+	}
+	want := []view{
+		{"deleted", "", "origin/deleted", true},
+		{"pushed", ">", "origin/pushed", false},
+		{"unpushed", "", "", false},
+	}
+	if !slices.Equal(views, want) {
+		t.Errorf("Branches() = %+v, want %+v", views, want)
+	}
+}
+
 // Branches without a worktree are judged like worktrees.
 func TestFinished_Branches(t *testing.T) {
 	m, repo, clone := setupClonedRepo(t)

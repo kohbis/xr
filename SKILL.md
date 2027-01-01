@@ -46,6 +46,7 @@ A source starting with `/` or `~` is a `symlink` when `type` is omitted; any oth
 | git diff / a file / commit messages | `xr diff` / `file` / `pattern` / `history` |
 | Worktrees | `xr worktree` |
 | Pull request of each worktree | `xr worktree list --pr` |
+| Branches that have no worktree, with their upstream | `xr branch list` (`--pr` for pull requests) |
 | Clean up finished worktrees | `xr repo sync --update --prune`, then `xr worktree prune --merged --pr-merged --closed --delete-branch --dry-run`, then the same with `--yes` |
 | Delete finished branches that have no worktree | `xr repo sync --update --prune`, then `xr branch prune --merged --pr-merged --closed --dry-run`, then the same with `--yes` |
 | Absolute path of each repo | `xr exec -- sh -c 'echo "$XR_REPO_NAME $XR_REPO_PATH"'` |
@@ -62,7 +63,7 @@ A task is a branch name shared by the repositories it touches; xr stores nothing
 
 1. `xr repo sync --update` so origin is current, then `xr worktree add feat-x -r api -r web --create`. The branch starts from `origin/<branch>` of each repository's repos.yaml `branch`.
 2. Work and test in the task's worktrees: `xr exec --worktree 'feat-x*' -- go test ./...`, `xr search --worktree 'feat-x*' PATTERN`, `xr diff --worktree 'feat-x*' --from-base` (everything since the base, commits included; without `--from-base` only unstaged changes). To move the task onto the current origin: `xr repo sync --update`, then `xr exec --worktree 'feat-x*' -- sh -c 'git rebase "$XR_REPO_BASE"'`.
-3. Open pull requests per repository (for example `xr exec --worktree 'feat-x*' -- gh pr create --fill`), then follow them with `xr worktree list -b 'feat-x*' --pr --json`.
+3. Open pull requests per repository (for example `xr exec --worktree 'feat-x*' -- gh pr create --fill`), then follow them with `xr worktree list -b 'feat-x*' --pr --json`. `xr branch list -b 'feat-x*'` lists the task's branches that have no worktree; together the two lists are the whole task.
 4. Once they are merged or closed: `xr repo sync --update --prune`, then `xr worktree prune --merged --pr-merged --closed -b 'feat-x*' --delete-branch --dry-run`. Check the listed worktrees, then run the same command with `--yes` in place of `--dry-run`. Branches of the task without a worktree are left; delete them with `xr branch prune --merged --pr-merged --closed -b 'feat-x*' --dry-run`, then the same with `--yes`.
 
 ## Running unattended
@@ -86,7 +87,7 @@ A task is a branch name shared by the repositories it touches; xr stores nothing
 
 `exec`, `search` and `diff` (every mode) take `--worktree GLOB` to run on the worktrees of the selected repositories whose branch matches, instead of the workspace checkouts: `xr exec --worktree 'feat-x*' -- go test ./...`. Each worktree is reported as `repo@branch` (also `XR_REPO_NAME` in `exec`); `-r` / `-t` still choose the repositories. A glob that matches nothing runs nothing and exits 0.
 
-**GitHub flags** (`worktree list --pr`, `worktree prune --pr-merged` / `--closed`, `branch prune --pr-merged` / `--closed`, `repo import --github`) read GitHub through `gh` and need it installed and logged in. A repository whose origin is not on GitHub is reported, not failed. `XR_NO_GH=1` turns `gh` off: those flags fail and nothing else changes.
+**GitHub flags** (`worktree list --pr`, `branch list --pr`, `worktree prune --pr-merged` / `--closed`, `branch prune --pr-merged` / `--closed`, `repo import --github`) read GitHub through `gh` and need it installed and logged in. A repository whose origin is not on GitHub is reported, not failed. `XR_NO_GH=1` turns `gh` off: those flags fail and nothing else changes.
 
 **`xr repo gitignore`** does not write `.gitignore` unless `--yes` is passed or the prompt is answered.
 
@@ -103,7 +104,7 @@ When `OTEL_EXPORTER_OTLP_ENDPOINT` is set, xr exports its own spans (command, th
 | `xr repo import` | yes (needs `--dry-run` or `--yes`) | no |
 | `xr search`, `xr exec`, `xr doctor` | yes | no |
 | `xr worktree list` / `add` / `remove` / `prune` | yes | no |
-| `xr branch prune` | yes | no |
+| `xr branch list` / `prune` | yes | no |
 | `xr diff`, `xr diff file` / `pattern` / `history` | yes | yes |
 
 Prefer `--json` when the next step reads the result. `--no-color` keeps logs free of ANSI sequences. `xr repo sync --json` also disables prompts.
@@ -128,7 +129,7 @@ Every `--json` output has the same top-level keys: `command`, `summary` (counts)
 }
 ```
 
-- `duration_ms` at the top level is the wall time of the whole command in milliseconds. `repos[].duration_ms` is the milliseconds xr spent working on that repository (under `--jobs`, its own wall time, not the command's), so it shows which repository made a command slow. It is the time xr spent on that repository's own step, and absent when there was no such step: the repository is missing from the workspace, was cancelled before it started (`exec --fail-fast`), or, for `worktree prune` and `branch prune`, was only judged by the finished check, whose time (including any `gh` lookups) is in the top-level `duration_ms`. `worktree` and `branch` commands report a repository that is not available in the workspace as a failed outcome with a duration. `repo list`, `doctor`, `worktree list` and `repo import` report none per repository. A run under a millisecond reports `0`.
+- `duration_ms` at the top level is the wall time of the whole command in milliseconds. `repos[].duration_ms` is the milliseconds xr spent working on that repository (under `--jobs`, its own wall time, not the command's), so it shows which repository made a command slow. It is the time xr spent on that repository's own step, and absent when there was no such step: the repository is missing from the workspace, was cancelled before it started (`exec --fail-fast`), or, for `worktree prune` and `branch prune`, was only judged by the finished check, whose time (including any `gh` lookups) is in the top-level `duration_ms`. `worktree` and `branch` commands report a repository that is not available in the workspace as a failed outcome with a duration. `repo list`, `doctor`, `worktree list`, `branch list` and `repo import` report none per repository. A run under a millisecond reports `0`.
 - `xr diff --json` gives each repository status `changed`, `unchanged` or `failed`, and what git printed in `data.diffs[]` (`repo`, `output`, `stderr` when git warned or failed, `error` when the repository failed). A patch can be large: pass `-- --stat` or `-- --name-only` to see the extent first.
 - `xr search --json` lists every searched repository in `repos[]`, in configuration order, with status `matched`, `no_matches` (`metrics.matches` is `0`) or `failed`.
 - Read a repository's state from `repos[].status` (`ok`, `missing` or `failed`). `data.rows[].status` is the marker printed in the table.

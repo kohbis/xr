@@ -111,7 +111,7 @@ Examples:
 			cols := []any{e.Repo, branch, e.Status}
 			format := "%s\t%s\t%s\t%s\n"
 			if listPR {
-				cols = append(cols, prColumn(e))
+				cols = append(cols, PRColumn(e))
 				format = "%s\t%s\t%s\t%s\t%s\n"
 			}
 			cols = append(cols, displayPath(e.Path))
@@ -122,14 +122,14 @@ Examples:
 		if err := w.Flush(); err != nil {
 			return err
 		}
-		printPRWarnings(entries)
+		PrintPRWarnings(entries)
 		return nil
 	},
 }
 
-// prColumn renders the PR column: "#12 open, passing", "-" without a pull
+// PRColumn renders the PR column: "#12 open, passing", "-" without a pull
 // request, "?" when the lookup failed.
-func prColumn(e wt.Entry) string {
+func PRColumn(e wt.Entry) string {
 	switch {
 	case e.PRError != "":
 		return "?"
@@ -147,10 +147,10 @@ func prColumn(e wt.Entry) string {
 	return s
 }
 
-// printPRWarnings reports each failed lookup once per repository and message,
+// PrintPRWarnings reports each failed lookup once per repository and message,
 // on stderr, so a repository that is not on GitHub does not repeat the same
 // warning for every worktree.
-func printPRWarnings(entries []wt.Entry) {
+func PrintPRWarnings(entries []wt.Entry) {
 	seen := map[string]bool{}
 	for _, e := range entries {
 		if e.PRError == "" {
