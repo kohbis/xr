@@ -144,12 +144,17 @@ func (m *Manager) reposNamed(names []string) ([]config.Repository, error) {
 type Entry struct {
 	Repo     string `json:"repo"`
 	Branch   string `json:"branch,omitempty"`
-	Path     string `json:"path"`
+	Path     string `json:"path,omitempty"`
 	Head     string `json:"head,omitempty"`
 	Detached bool   `json:"detached,omitempty"`
 	Locked   bool   `json:"locked,omitempty"`
 	Prunable bool   `json:"prunable,omitempty"`
 	Status   string `json:"status,omitempty"`
+	// Upstream is the upstream of a branch listed by Branches (origin/feat-x),
+	// empty when it has none or for a worktree entry. UpstreamGone is true when
+	// that upstream no longer exists.
+	Upstream     string `json:"upstream,omitempty"`
+	UpstreamGone bool   `json:"upstream_gone,omitempty"`
 	// PR is the latest pull request of Branch, filled by AttachPullRequests;
 	// nil when there is none or the lookup failed (see PRError).
 	PR      *github.PullRequest `json:"pr,omitempty"`
@@ -275,7 +280,13 @@ func (m *Manager) repoBranches(ctx context.Context, repo config.Repository, bran
 			return nil, err
 		}
 		if ok {
-			entries = append(entries, Entry{Repo: repo.Name, Branch: b.Name, Head: b.Head})
+			e := Entry{Repo: repo.Name, Branch: b.Name, Head: b.Head, Upstream: b.Upstream}
+			if b.UpstreamMark == "gone" {
+				e.UpstreamGone = true
+			} else {
+				e.Status = b.UpstreamMark
+			}
+			entries = append(entries, e)
 		}
 	}
 	return entries, nil

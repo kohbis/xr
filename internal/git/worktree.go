@@ -94,25 +94,60 @@ func DeleteBranch(ctx context.Context, repoPath, branch, expectedHead string) er
 type Branch struct {
 	Name string
 	Head string
+	// Upstream is the branch's upstream as a short name (origin/feat-x), empty
+	// when it has none. UpstreamMark compares the branch with it as
+	// Inspect's status does: "=", ">", "<" or "<>", or "gone" when the
+	// upstream no longer exists (deleted on origin and pruned by a fetch).
+	Upstream     string
+	UpstreamMark string
 }
 
 // LocalBranches lists the local branches of the repository at repoPath.
 func LocalBranches(ctx context.Context, repoPath string) ([]Branch, error) {
 	// Full ref names, since refname:short turns ambiguous names into
 	// heads/<name>; NUL cannot appear in a ref name.
-	out, err := RunOutput(ctx, repoPath, "for-each-ref", "--format=%(objectname)%00%(refname)", "refs/heads")
+	out, err := RunOutput(ctx, repoPath, "for-each-ref",
+		"--format=%(objectname)%00%(refname)%00%(upstream:short)%00%(upstream:track,nobracket)", "refs/heads")
 	if err != nil {
 		return nil, fmt.Errorf("listing branches: %w", err)
 	}
 	var branches []Branch
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		head, ref, ok := strings.Cut(line, "\x00")
-		if !ok {
+		fields := strings.Split(line, "\x00")
+		if len(fields) != 4 {
 			continue
 		}
-		branches = append(branches, Branch{Name: strings.TrimPrefix(ref, "refs/heads/"), Head: head})
+		b := Branch{Name: strings.TrimPrefix(fields[1], "refs/heads/"), Head: fields[0], Upstream: fields[2]}
+		if b.Upstream != "" {
+			b.UpstreamMark = trackMark(fields[3])
+		}
+		branches = append(branches, b)
 	}
 	return branches, nil
+}
+
+// trackMark turns %(upstream:track,nobracket) ("ahead 1, behind 2", "ahead 1",
+// "behind 2", "gone", or empty when level) into an upstream mark.
+func trackMark(track string) string {
+	if track == "gone" {
+		return "gone"
+	}
+	return upstreamMark(strings.Contains(track, "ahead"), strings.Contains(track, "behind"))
+}
+
+// upstreamMark is the status marker for a branch ahead of, behind, or level
+// with its upstream.
+func upstreamMark(ahead, behind bool) string {
+	switch {
+	case ahead && behind:
+		return "<>"
+	case ahead:
+		return ">"
+	case behind:
+		return "<"
+	default:
+		return "="
+	}
 }
 
 // WorktreePrune drops administrative entries for worktrees whose directory is

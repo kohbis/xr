@@ -22,8 +22,8 @@ func TestPRColumn(t *testing.T) {
 		{"closed", wt.Entry{PR: &github.PullRequest{Number: 5, State: github.StateClosed}}, "#5 closed"},
 	}
 	for _, tt := range tests {
-		if got := prColumn(tt.entry); got != tt.want {
-			t.Errorf("%s: prColumn() = %q, want %q", tt.name, got, tt.want)
+		if got := PRColumn(tt.entry); got != tt.want {
+			t.Errorf("%s: PRColumn() = %q, want %q", tt.name, got, tt.want)
 		}
 	}
 }

@@ -143,18 +143,7 @@ func parseStatusHeader(st *statusV2, header string) {
 		if !ok {
 			return
 		}
-		isAhead := ahead != "+0"
-		isBehind := behind != "-0"
-		switch {
-		case isAhead && isBehind:
-			st.upstreamMark = "<>"
-		case isAhead:
-			st.upstreamMark = ">"
-		case isBehind:
-			st.upstreamMark = "<"
-		default:
-			st.upstreamMark = "="
-		}
+		st.upstreamMark = upstreamMark(ahead != "+0", behind != "-0")
 	case "stash":
 		n, err := strconv.Atoi(value)
 		st.hasStash = err == nil && n > 0

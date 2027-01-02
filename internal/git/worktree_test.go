@@ -1,6 +1,7 @@
 package git
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -115,5 +116,57 @@ func TestLocalBranches(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("LocalBranches() = %+v, want %+v", got, want)
+	}
+}
+
+// Each local branch reports its upstream and how it compares with it.
+func TestLocalBranches_Upstream(t *testing.T) {
+	origin := setupMergeRepo(t)
+	for _, b := range []string{"level", "ahead", "behind", "both", "gone"} {
+		runGit(t, origin, "branch", b, "main")
+	}
+	dir := filepath.Join(t.TempDir(), "clone")
+	runGit(t, filepath.Dir(dir), "clone", "-q", origin, dir)
+	configGitIdentity(t, dir)
+	runGit(t, dir, "config", "commit.gpgsign", "false")
+	for _, b := range []string{"level", "ahead", "behind", "both", "gone"} {
+		runGit(t, dir, "branch", "--track", b, "origin/"+b)
+	}
+	runGit(t, dir, "branch", "local", "main")
+
+	commitOn(t, dir, "ahead", false, "a.txt")
+	commitOn(t, dir, "both", false, "b.txt")
+	commitOn(t, origin, "behind", false, "c.txt")
+	commitOn(t, origin, "both", false, "d.txt")
+	runGit(t, origin, "checkout", "-q", "main")
+	runGit(t, origin, "branch", "-D", "gone")
+	runGit(t, dir, "checkout", "-q", "main")
+	runGit(t, dir, "fetch", "-q", "--prune", "origin")
+
+	got, err := LocalBranches(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("LocalBranches() error = %v", err)
+	}
+	want := map[string][2]string{
+		"level":  {"origin/level", "="},
+		"ahead":  {"origin/ahead", ">"},
+		"behind": {"origin/behind", "<"},
+		"both":   {"origin/both", "<>"},
+		"gone":   {"origin/gone", "gone"},
+		"local":  {"", ""},
+		"main":   {"origin/main", "="},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("LocalBranches() = %+v, want %d branches", got, len(want))
+	}
+	for _, b := range got {
+		w, ok := want[b.Name]
+		if !ok {
+			t.Errorf("unexpected branch %q", b.Name)
+			continue
+		}
+		if b.Upstream != w[0] || b.UpstreamMark != w[1] {
+			t.Errorf("%s: upstream %q mark %q, want %q %q", b.Name, b.Upstream, b.UpstreamMark, w[0], w[1])
+		}
 	}
 }
